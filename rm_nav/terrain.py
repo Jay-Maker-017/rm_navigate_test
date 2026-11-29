@@ -55,6 +55,7 @@ class Terrain:
         self.gy, self.gx = np.gradient(self.z, self.res)
         self.passages = ()
         self.profiles = {}
+        self.wall_bounds = {}
         if PROFILE.exists():
             with np.load(PROFILE) as profile:
                 self.passages = PASSAGES
@@ -65,9 +66,15 @@ class Terrain:
                     s = profile[p.name+"_side"]
                     gd, gs = np.gradient(z, d, s)
                     self.profiles[p.name] = (d, s, z, gd, gs)
+                    if p.measure_walls:
+                        self.wall_bounds[p.name] = tuple(profile[p.name+"_walls"])
                     band = p.band(grid)
                     self.free |= band
-                    self.cost[band] = 38
+                    if p.measure_walls:
+                        _, side = p.coordinates(grid[band])
+                        self.cost[band] = np.round(38 + 150*np.abs(side)).astype(np.int8)
+                    else:
+                        self.cost[band] = 38
                     # Narrow traversable strip in centre coordinates. Passage control
                     # and the simulator check measured posture before entering its roof.
                     self.clear[band] = np.maximum(self.clear[band], .43)
@@ -80,9 +87,22 @@ class Terrain:
                 return p
         return None
 
+    def road_wall_margin(self, xy, yaw):
+        for p in self.passages:
+            if p.measure_walls:
+                u, v = p.coordinates(xy)
+                # Outside the portal strip, the ordinary terrain footprint applies.
+                if abs(u) < .65 and abs(v) <= p.width*.5:
+                    return p.wall_margin(xy, yaw, self.wall_bounds[p.name])
+        return np.inf
+
     def in_low_lane(self, xy):
-        return any(abs(p.coordinates(xy)[0]) < p.protected_depth
-                   and abs(p.coordinates(xy)[1]) <= PLAN_LATERAL+.05 for p in self.passages)
+        for p in self.passages:
+            along, side = p.coordinates(xy)
+            reach = p.width*.5 if p.measure_walls else PLAN_LATERAL+.05
+            if abs(along) < p.protected_depth and abs(side) <= reach:
+                return True
+        return False
 
     def cell(self, xy):
         return np.floor((np.asarray(xy) - self.origin) / self.res).astype(int)

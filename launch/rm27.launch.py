@@ -1,3 +1,4 @@
+import math
 from pathlib import Path
 
 from launch import LaunchDescription
@@ -32,7 +33,7 @@ def setup(context):
     seed = [float(x) for x in offset + [spawn[0] + bias[0], spawn[1] + bias[1], z]]
     seed += [0., 0., yaw]
     cmd = [str(ROOT / ".venv/bin/python"), "-m", "rm_nav.bridge", "--spawn", *map(str, spawn),
-           "--yaw", str(yaw), "--chassis-spin", val("chassis_spin"),
+           "--yaw", str(yaw), "--chassis-spin", val("chassis_spin"), "--gimbal-spin", val("gimbal_spin"),
            "--gimbal-bump-at", val("gimbal_bump_at")]
     if val("demo"):
         cmd += ["--demo", *val("demo").split(",")]
@@ -93,8 +94,11 @@ def generate_launch_description():
         DeclareLaunchArgument("spawn", default_value="-8.0,-2.0"),
         DeclareLaunchArgument("yaw", default_value="0.0"),
         DeclareLaunchArgument("seed_bias", default_value="0.30,-0.20"),
-        DeclareLaunchArgument("chassis_spin", default_value="0.0"),
-        DeclareLaunchArgument("gimbal_bump_at", default_value="inf"),
+        DeclareLaunchArgument("chassis_spin", default_value="4.0", description="Chassis yaw rate in the field frame (rad/s)"),
+        DeclareLaunchArgument("gimbal_spin", default_value=str(-math.pi),
+                              description="Gimbal yaw rate in the field frame (rad/s)"),
+        DeclareLaunchArgument("gimbal_bump_at", default_value="inf",
+                              description="Apply yaw disturbance at this simulation second or on the first passage"),
         DeclareLaunchArgument("demo", default_value=""),
         DeclareLaunchArgument("csv", default_value=""),
         OpaqueFunction(function=setup),

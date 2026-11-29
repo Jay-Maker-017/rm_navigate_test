@@ -29,7 +29,7 @@ from tf2_ros import (Buffer, StaticTransformBroadcaster, TransformBroadcaster,
                      TransformException, TransformListener)
 
 from .common import ASSETS, LIDAR, LIDAR_POS, LIDAR_ROT, ROBOT, planar, rigid
-from .gimbal import PIVOT, platform_in_base, wrap
+from .gimbal import CHASSIS_SPIN_RATE, GROUND_SPIN_RATE, PIVOT, platform_in_base, wrap
 from .mpc import OmniMPC, Route
 from .passages import Crossing, split_route
 from .prior_alignment import PriorAlignment
@@ -87,11 +87,14 @@ class Bridge(Node):
     def __init__(self, args):
         super().__init__("rm27_bridge")
         self.map = Terrain()
-        self.sim = Sim(self.map, np.array(args.spawn), args.yaw)
+        self.sim = Sim(self.map, np.array(args.spawn), args.yaw, args.gimbal_spin)
         self.mpc = OmniMPC(self.map)
         self.command = np.zeros(3)
+        self.drive_yaw = args.yaw
+        self.yaw_motion = deque([(self.sim.ns, 0.)], maxlen=121)
         self.chassis_spin = args.chassis_spin
-        self.bump_at = args.gimbal_bump_at
+        self.bump_on_passage = args.gimbal_bump_at is None
+        self.bump_at = math.inf if self.bump_on_passage else args.gimbal_bump_at
         self.legs = deque()
         self.crossing = None
         self.phase = None
@@ -104,11 +107,12 @@ class Bridge(Node):
         self.retries = 0
         self.mpc_fail = 0
         self.odom = None
-        self.odom_prev = None
+        self.xy_track = None
         self.localized = False
         self.qualified_after = 0
         self.scan_xyz = None
         self.scan_ns = 0
+        self.recent_scans = deque(maxlen=5)
         self.score = (math.inf, 0.)
         self.status = None
         self.estimate = None
@@ -154,7 +158,8 @@ class Bridge(Node):
             self.record.writerow(["time", "truth_x", "truth_y", "truth_z", "est_x", "est_y", "est_z",
                                   "error_xy", "status", "scan_median", "scan_inliers", "guard_stops",
                                   "chassis_yaw", "gimbal_yaw", "gimbal_rate", "roll", "tuck",
-                                  "interlock_holds", "passage"])
+                                  "interlock_holds", "passage", "chassis_rate", "gimbal_ground_rate",
+                                  "est_yaw", "gimbal_locked"])
         self.steady = Clock(clock_type=ClockType.STEADY_TIME)
         self.create_timer(DT, self.tick, clock=self.steady)
 
@@ -187,7 +192,7 @@ class Bridge(Node):
         new_stamp = ns_of(msg.header.stamp)
         if self.odom is not None and new_stamp <= self.odom[0]:
             return
-        self.odom_prev, self.odom = self.odom, (new_stamp, matrix)
+        self.odom = (new_stamp, matrix)
         self.tf_pub.sendTransform(tf_msg("odom", "base_link", matrix, msg.header.stamp))
 
     def on_cloud(self, msg):
@@ -197,6 +202,7 @@ class Bridge(Node):
         cloud = cloud[np.isfinite(cloud).all(axis=1)]
         self.scan_xyz = cloud[::max(1, len(cloud)//800)]
         self.scan_ns = ns_of(msg.header.stamp)
+        self.recent_scans.append((self.scan_ns, self.scan_xyz))
         # Point-LIO's camera_init is the project odom origin, before the map correction.
         msg.header.frame_id = "odom"
         self.scan_pub.publish(msg)
@@ -218,6 +224,8 @@ class Bridge(Node):
         self.qualified_after = self.sim.ns + 750_000_000
         self.alignment.previous = None
         self.align_ns = 0
+        self.recent_scans.clear()
+        self.xy_track = None
         msg.pose.pose.position.z = float(self.map.ground(xy)[0] + ROBOT["base_z_above_ground"])
         self.seed_pub.publish(msg)
         self.say("RELOCALIZING")
@@ -316,11 +324,13 @@ class Bridge(Node):
         try:
             legs = split_route(np.vstack((self.estimate[:2, 3], points, self.goal)), self.map)
             self.legs = deque(item if isinstance(item, Crossing) else Route(item, self.map) for item in legs)
+            display_path = np.vstack([item.points if isinstance(item, Route) else
+                                      [item.entry, item.fold_point, item.exit] for item in self.legs])
             self.route = self.legs.popleft()
         except ValueError as e:
             self.plan_failed(str(e))
             return
-        self.publish_path(self.route_pub, points)
+        self.publish_path(self.route_pub, display_path)
         self.mpc.reset()
         self.say("TRACKING_MPC")
 
@@ -342,7 +352,10 @@ class Bridge(Node):
             self.localized = False
             return None
         if self.scan_ns - self.align_ns >= 390_000_000:
-            fit = self.alignment.solve(self.scan_xyz, proposal)
+            # Registered scans already share the Point-LIO odom frame. Several
+            # views keep one fast-changing scan from shifting the map fit.
+            window = [xyz for t, xyz in self.recent_scans if 0 <= self.scan_ns-t < 550_000_000 and len(xyz)]
+            fit = self.alignment.solve(np.vstack(window) if window else self.scan_xyz, proposal)
             d, _ = self.prior.query(self.scan_xyz @ fit[:3, :3].T + fit[:3, 3], k=1)
             self.score = float(np.median(d)), float(np.mean(d < .22))
             self.align_ns = self.scan_ns
@@ -351,22 +364,48 @@ class Bridge(Node):
             return None
         world_odom = self.alignment.previous
         self.tf_pub.sendTransform(tf_msg("map", "odom", world_odom, stamp(now)))
-        # Point-LIO publishes at scan completion; compensate one scan's latency in XY.
         odom_ns, estimate = self.odom
-        estimate = estimate.copy()
-        if self.odom_prev is not None:
-            prev_ns, previous = self.odom_prev
-            elapsed = (odom_ns - prev_ns)*1e-9
-            if .04 < elapsed < .2:
-                horiz = (estimate[:2, 3] - previous[:2, 3])/elapsed
-                estimate[:2, 3] += np.clip(horiz, -1., 1.) * min(.11, (now - odom_ns)*1e-9)
-        return world_odom @ estimate
+        estimate = world_odom @ estimate
+        # Track horizontal motion at the odometry timestamp, then predict to now.
+        # Differencing two noisy scans would amplify point match jitter on the waves.
+        xy = estimate[:2, 3]
+        if self.xy_track is None or odom_ns-self.xy_track[0] > 350_000_000:
+            self.xy_track = (odom_ns, xy.copy(), np.zeros(2))
+        elif odom_ns > self.xy_track[0]:
+            prev_ns, prev_xy, speed = self.xy_track
+            dt = (odom_ns-prev_ns)*1e-9
+            prediction = prev_xy + speed*dt
+            innovation = xy - prediction
+            speed = np.clip(speed + .16*innovation/max(.05, dt), -1.15, 1.15)
+            self.xy_track = (odom_ns, prediction+.55*innovation, speed)
+        _, xy, speed = self.xy_track
+        estimate[:2, 3] = xy + speed*min(.11, (now-odom_ns)*1e-9)
+        # Integrate the measured chassis yaw rate through scan/transport latency.
+        # The map heading still comes from localization.
+        times, headings = zip(*self.yaw_motion)
+        delta = headings[-1]-np.interp(odom_ns, times, headings)
+        estimate[:3, :3] = planar(delta) @ estimate[:3, :3]
+        return estimate
 
-    def track(self, xy, yaw, cruise=.70):
+    def track(self, xy, cruise=.70):
         v, prediction = self.mpc.command(self.route, xy, cruise=cruise)
-        self.command[:2] = planar(-yaw)[:2, :2] @ v
+        self.command[:2] = v
         self.publish_path(self.pred_pub, prediction if prediction is not None else [])
         return prediction is not None
+
+    def finish_passage(self):
+        self.get_logger().info(f"Passage completed: {self.crossing.passage.name}")
+        self.crossing = self.phase = None
+        self.route = self.legs.popleft()
+        if self.pending is not None:
+            xy, self.pending = self.pending, None
+            self.set_goal("map", xy)
+
+    def home_gimbal(self):
+        self.command[:2] = 0.
+        self.sim.lock_gimbal = True
+        self.phase = "home"
+        self.say("PASSAGE_HOME")
 
     def update_passage(self, xy, yaw):
         crossing = self.crossing
@@ -375,19 +414,36 @@ class Bridge(Node):
         (gimbal, gimbal_rate), (roll, roll_rate), (tuck, _) = joints
         heading_error = wrap(crossing.heading-yaw)
         self.command[:] = 0.
-        if self.phase in ("align", "fold"):
-            self.command[2] = np.clip(3.8*heading_error, -.85, .85)
+        if self.phase in ("align", "approach", "home", "fold", "depart"):
+            self.command[2] = np.clip(4.*heading_error, -2.4, 2.4)
+        aligned = abs(heading_error) < math.radians(2.) and abs(self.sim.v[2]) < .12
         if self.phase == "align":
             self.say("PASSAGE_ALIGN")
-            if (abs(heading_error) < math.radians(2.) and abs(self.sim.v[2]) < .12
-                    and np.linalg.norm(self.sim.v[:2]) < .045
-                    and abs(wrap(gimbal)) < math.radians(2.) and abs(gimbal_rate) < .12):
+            if aligned and np.linalg.norm(self.sim.v[:2]) < .045:
+                if gate.early_align:
+                    self.route = Route(np.array([crossing.entry, crossing.fold_point]), self.map)
+                    self.mpc.reset()
+                    self.phase = "approach"
+                    self.say("PASSAGE_APPROACH")
+                else:
+                    self.home_gimbal()
+        elif self.phase == "approach":
+            self.say("PASSAGE_APPROACH")
+            if (np.linalg.norm(crossing.fold_point-xy) < .072
+                    and np.linalg.norm(self.sim.v[:2]) < .11):
+                self.home_gimbal()
+            else:
+                self.track(xy, cruise=.52)
+        elif self.phase == "home":
+            self.say("PASSAGE_HOME")
+            if aligned and np.linalg.norm(self.sim.v[:2]) < .045 and abs(wrap(gimbal)) < math.radians(2.) and abs(gimbal_rate) < .12:
                 self.phase = "fold"
                 self.sim.fold_gimbal = True
+                self.say("PASSAGE_FOLD")
         elif self.phase == "fold":
             self.say("PASSAGE_FOLD")
             if gate.ready(joints) and abs(heading_error) < math.radians(2.5) and abs(self.sim.v[2]) < .10:
-                self.route = Route(np.array([crossing.entry, crossing.exit]), self.map)
+                self.route = Route(np.array([crossing.fold_point, crossing.exit]), self.map)
                 self.sim.active_passage = gate
                 self.phase = "cross"
                 self.mpc.reset()
@@ -396,29 +452,35 @@ class Bridge(Node):
                 self.say("PASSAGE_HOLD")
                 self.mpc.reset()
                 return
-            along, lateral = gate.coordinates(xy)
-            exit_along, _ = gate.coordinates(crossing.exit)
-            if ((exit_along-along)*crossing.direction < .065 and abs(lateral) < .10
-                    and np.linalg.norm(self.sim.v[:2]) < .21):
+            if (crossing.progress(xy) >= crossing.release_distance-.045
+                    and self.sim.can_unfold(crossing)):
                 self.sim.active_passage = None
                 self.sim.fold_gimbal = False
                 self.phase = "unfold"
                 self.say("PASSAGE_RECOVER")
-                self.mpc.reset()
-            elif self.track(xy, yaw, cruise=.30):
+                self.track(xy, cruise=.30)
+            elif self.track(xy, cruise=.30):
                 self.say("PASSAGE_CROSS")
             else:
                 self.say("PASSAGE_HOLD")
-        else:  # unfold clear of both walls before releasing the spin command
+        elif self.phase == "unfold":
             self.say("PASSAGE_RECOVER")
+            self.track(xy, cruise=.30)
             if abs(roll) < math.radians(3.) and abs(roll_rate) < .14 and abs(tuck) < math.radians(3.):
-                self.get_logger().info(f"Passage completed: {gate.name}")
                 self.sim.lock_gimbal = False
-                self.crossing = self.phase = None
-                self.route = self.legs.popleft()
-                if self.pending is not None:
-                    xy, self.pending = self.pending, None
-                    self.set_goal("map", xy)
+                if gate.early_align:
+                    self.phase = "depart"
+                    self.say("PASSAGE_DEPART")
+                else:
+                    self.finish_passage()
+        else:  # The gimbal is free; the chassis holds heading through the exit lane.
+            self.say("PASSAGE_DEPART")
+            exit_progress = crossing.progress(crossing.exit)
+            if (crossing.progress(xy) >= exit_progress-.075
+                    and crossing.progress(self.sim.xy) >= exit_progress-.12):
+                self.finish_passage()
+            else:
+                self.track(xy, cruise=.52)
 
     def update_navigation(self):
         was_localized = self.localized
@@ -433,6 +495,7 @@ class Bridge(Node):
             e = self.estimate
             xy = e[:2, 3]
             yaw = math.atan2(e[1, 0], e[0, 0])
+            self.drive_yaw = yaw
             self.pose_pub.publish(pose_msg(e[:3, 3], e[:3, :3], now))
             if not was_localized and self.goal is None:
                 self.say("LOCALIZED")
@@ -452,7 +515,6 @@ class Bridge(Node):
                     if has_crossing:
                         self.crossing = self.legs.popleft()
                         self.phase = "align"
-                        self.sim.lock_gimbal = True
                         self.command[:] = 0.
                         self.mpc.reset()
                         self.get_logger().info(f"Preparing passage: {self.crossing.passage.name}")
@@ -463,7 +525,7 @@ class Bridge(Node):
                         self.say("ARRIVED")
                 else:
                     self.command[2] = self.chassis_spin
-                    if self.track(xy, yaw):
+                    if self.track(xy):
                         self.mpc_fail = 0
                         self.say("TRACKING_MPC")
                     else:
@@ -482,25 +544,39 @@ class Bridge(Node):
                                 self.say("MPC_NO_SAFE_TRAJECTORY")
             elif self.goal is None:
                 self.command[:] = (0., 0., self.chassis_spin)
-        msg = Twist()
-        fill(msg.linear, [*self.command[:2], 0.])
-        msg.angular.z = float(self.command[2])
-        self.twist_pub.publish(msg)
         if self.file:
             p = self.sim.pose[:3, 3]
             e = self.estimate[:3, 3] if self.estimate is not None else np.full(3, np.nan)
             self.record.writerow([self.sim.ns*1e-9, *p, *e, np.linalg.norm(p[:2]-e[:2]), self.status,
                                   *self.score, self.sim.stops, self.sim.yaw, *self.sim.joints[0],
                                   self.sim.joints[1][0], self.sim.joints[2][0], self.sim.interlock_holds,
-                                  self.crossing.passage.name if self.crossing is not None else ""])
+                                  self.crossing.passage.name if self.crossing is not None else "",
+                                  self.sim.v[2], self.sim.gimbal_ground_rate,
+                                  self.drive_yaw if self.estimate is not None else math.nan,
+                                  int(self.sim.lock_gimbal)])
 
     def tick(self):
         elapsed = self.sim.tick*DT
+        if self.bump_on_passage and self.phase == "cross":
+            gate = self.crossing.passage
+            if abs(self.crossing.progress(self.sim.xy)) < gate.roof_half_depth*.65:
+                self.bump_at = elapsed
+                self.bump_on_passage = False
         self.sim.external_yaw_torque = (-2.0 if self.bump_at <= elapsed < self.bump_at+.12 else 0.)
-        accel, gyro, scan = self.sim.advance(self.command)
+        body_command = self.command.copy()
+        # MPC velocity lives in map axes. Refresh the conversion as the chassis spins.
+        body_command[:2] = planar(-self.drive_yaw)[:2, :2] @ body_command[:2]
+        accel, gyro, scan = self.sim.advance(body_command)
+        heading_delta = self.sim.v[2]*DT
+        self.yaw_motion.append((self.sim.ns, self.yaw_motion[-1][1]+heading_delta))
+        self.drive_yaw = wrap(self.drive_yaw+heading_delta)
         now = stamp(self.sim.ns)
         if self.sim.tick % 4 == 0:
             self.clock_pub.publish(ClockMsg(clock=now))
+            msg = Twist()
+            fill(msg.linear, [*body_command[:2], 0.])
+            msg.angular.z = float(body_command[2])
+            self.twist_pub.publish(msg)
         self.tf_pub.sendTransform(tf_msg("base_link", "large_yaw", platform_in_base(self.sim.joints[0][0]), now))
         if self.sim.tick % 8 == 0:
             self.truth_pub.publish(pose_msg(self.sim.data.mocap_pos[0], self.sim.rot, now))
@@ -540,8 +616,9 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--spawn", nargs=2, type=float, required=True)
     p.add_argument("--yaw", type=float, default=0.)
-    p.add_argument("--chassis-spin", type=float, default=0.)
-    p.add_argument("--gimbal-bump-at", type=float, default=math.inf)
+    p.add_argument("--chassis-spin", type=float, default=CHASSIS_SPIN_RATE)
+    p.add_argument("--gimbal-spin", type=float, default=GROUND_SPIN_RATE)
+    p.add_argument("--gimbal-bump-at", type=lambda s: None if s == "passage" else float(s), default=math.inf)
     p.add_argument("--demo", nargs=2, type=float)
     p.add_argument("--csv", type=Path)
     args, ros_args = p.parse_known_args()

@@ -95,7 +95,7 @@ class MapView(QWidget):
         p.setPen(QPen(QColor("#60798e"), 1))
         p.drawRect(self.chart)
         for gate in PASSAGES:
-            self.draw_polyline(p, gate.point([-.29, .29]), "#d4a9ff", 4.)
+            self.draw_polyline(p, gate.point([-gate.roof_half_depth, gate.roof_half_depth]), "#d4a9ff", 4.)
         self.draw_polyline(p, self.plan, "#59defb", 3.0)
         self.draw_polyline(p, self.prediction, "#9aff8f", 4.0)
         if self.goal is not None:
@@ -220,7 +220,8 @@ class Window(QWidget):
 
     def status(self, msg):
         self.state.setText(msg.data.replace("_", " "))
-        ok = msg.data in ("LOCALIZED", "TRACKING_MPC", "PASSAGE_CROSS", "ARRIVED")
+        ok = msg.data in ("LOCALIZED", "TRACKING_MPC", "PASSAGE_APPROACH", "PASSAGE_CROSS",
+                          "PASSAGE_DEPART", "ARRIVED")
         self.state.setStyleSheet(f"color:{'#9aff8f' if ok else '#ffb984'};font-weight:650;")
         if msg.data in ("LOCALIZATION_LOST", "RELOCALIZING"):
             self.map.robot = None

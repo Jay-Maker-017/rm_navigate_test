@@ -8,8 +8,9 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from .geometry import arena_caster
-from .gimbal import TUCK_YAW, lidar_to_imu, roll_torque, wrap, yaw_torque
-from .passages import MAX_HEADING_ERROR, ROBOT_HALF_WIDTH
+from .gimbal import (GROUND_SPIN_RATE, TUCK_YAW, ground_heading, joint_speed_for_ground_spin,
+                     lidar_to_imu, roll_torque, wrap, yaw_torque)
+from .passages import MAX_HEADING_ERROR, MIN_WALL_MARGIN
 from .common import ASSETS, LIDAR, ROBOT, planar, rigid
 
 DT = .005
@@ -26,7 +27,7 @@ class Scan:
 
 
 class Sim:
-    def __init__(self, terrain, xy, yaw=0.0):
+    def __init__(self, terrain, xy, yaw=0.0, gimbal_spin=GROUND_SPIN_RATE):
         self.terrain = terrain
         self.model = mujoco.MjModel.from_xml_path(str(ASSETS / "nav_scene.xml"))
         self.data = mujoco.MjData(self.model)
@@ -41,6 +42,8 @@ class Sim:
         self.interlock_holds = 0
         self.lock_gimbal = False
         self.fold_gimbal = False
+        self.gimbal_spin = gimbal_spin
+        self.gimbal_ground_rate = 0.
         self.external_yaw_torque = 0.
         self.xy = np.asarray(xy, dtype=float).copy()
         self.yaw = yaw
@@ -51,6 +54,8 @@ class Sim:
         self.points, self.offsets, self.compensated = [], [], []
         self.last_accel = np.zeros(3)
         self.update_pose()
+        self.data.time = self.ns * 1e-9
+        mujoco.mj_forward(self.model, self.data)
         self.rays = arena_caster(self.model, self.data)
         self.imu_pos = self.data.site_xpos[self.imu].copy()
         self.imu_vel = np.zeros(3)
@@ -73,37 +78,45 @@ class Sim:
         z, gx, gy = self.terrain.ground(self.xy)
         up = np.array([-gx, -gy, 1.])
         up /= np.linalg.norm(up)
-        fwd_flat = np.array([np.cos(self.yaw), np.sin(self.yaw), 0.])
-        left = np.cross(up, fwd_flat)
-        left /= np.linalg.norm(left)
-        self.rot = np.column_stack((np.cross(left, up), left, up))
+        x, y = cos(self.yaw), sin(self.yaw)
+        forward = np.array([x, y, gx*x+gy*y])
+        forward /= np.linalg.norm(forward)
+        self.rot = np.column_stack((forward, np.cross(up, forward), up))
         quat_xyzw = Rotation.from_matrix(self.rot).as_quat()
         self.data.mocap_pos[0] = [*self.xy, z + ROBOT["base_z_above_ground"]]
         self.data.mocap_quat[0] = quat_xyzw[[3, 0, 1, 2]]
-        self.data.time = self.ns * 1e-9
-        mujoco.mj_forward(self.model, self.data)
+
+    def can_unfold(self, crossing):
+        # Independent geometry interlock; localization alone cannot release the fold.
+        return crossing.progress(self.xy) >= crossing.release_distance
 
     def advance(self, body_command):
         self.tick += 1
         v_target = np.r_[planar(self.yaw)[:2, :2] @ body_command[:2], body_command[2]]
-        self.v += np.clip(v_target - self.v, -np.array([.95, .95, 2.5])*DT,
-                         np.array([.95, .95, 2.5])*DT)
+        accel_limit = np.array([.95, .95, 8.])*DT
+        self.v += np.clip(v_target - self.v, -accel_limit, accel_limit)
         nxt = self.xy + DT*self.v[:2]
         yaw_next = self.yaw + DT*self.v[2]
         gate = self.terrain.covered(nxt)
         if gate is not None:
-            _, lateral = gate.coordinates(nxt)
-            aligned = min(abs(wrap(yaw_next-gate.heading(direction))) for direction in (-1, 1))
-            halfwidth = ROBOT_HALF_WIDTH*(cos(aligned)+sin(aligned))
-            valid = (gate is self.active_passage and gate.ready(self.joints) and
-                     aligned <= MAX_HEADING_ERROR and abs(lateral)+halfwidth <= gate.width*.5)
-            if not valid:
-                if np.linalg.norm(self.v[:2]) > .005:
-                    self.interlock_holds += 1
-                self.v[:2] = 0.
-                nxt = self.xy
             # Once a vehicle is under the roof, yaw cannot sweep against the walls.
             if self.terrain.covered(self.xy) is gate:
+                yaw_next = self.yaw
+                self.v[2] = 0.
+            _, lateral = gate.coordinates(nxt)
+            aligned = gate.yaw_error(yaw_next)
+            side_clear = gate.measure_walls or abs(lateral)+gate.footprint_halfspan(yaw_next) <= gate.width*.5
+            may_cross = (gate is self.active_passage and gate.ready(self.joints)
+                         and aligned <= MAX_HEADING_ERROR and side_clear)
+        else:
+            may_cross = True
+        walls_clear = self.terrain.road_wall_margin(nxt, yaw_next) >= MIN_WALL_MARGIN
+        if not (may_cross and walls_clear):
+            if np.linalg.norm(self.v[:2]) > .005:
+                self.interlock_holds += 1
+            self.v[:2] = 0.
+            nxt = self.xy
+            if not walls_clear and self.terrain.road_wall_margin(nxt, yaw_next) < MIN_WALL_MARGIN:
                 yaw_next = self.yaw
                 self.v[2] = 0.
         if self.terrain.passable(nxt):
@@ -113,12 +126,18 @@ class Sim:
             self.v[:2] = 0.
         self.yaw = yaw_next
         (angle, rate), (roll, roll_rate), (tuck, tuck_rate) = self.joints
-        self.data.qfrc_applied[self.yaw_dof] = yaw_torque(angle, rate, self.lock_gimbal) + self.external_yaw_torque
+        previous_rot = self.rot
+        self.update_pose()
+        spin_target = joint_speed_for_ground_spin(angle, self.rot, previous_rot, DT, self.gimbal_spin)
+        self.data.qfrc_applied[self.yaw_dof] = (yaw_torque(angle, rate, self.lock_gimbal, spin_target)
+                                               + self.external_yaw_torque)
         self.data.qfrc_applied[self.roll_dof] = roll_torque(roll, roll_rate, self.fold_gimbal)
         target_tuck = TUCK_YAW if self.fold_gimbal else 0.
         self.data.qfrc_applied[self.tuck_dof] = np.clip(1.8*(target_tuck-tuck)-.28*tuck_rate, -.7, .7)
         mujoco.mj_step(self.model, self.data)
-        self.update_pose()
+        mujoco.mj_forward(self.model, self.data)
+        self.gimbal_ground_rate = wrap(ground_heading(self.rot, self.data.joint("large_yaw").qpos[0])
+                                       - ground_heading(previous_rot, angle))/DT
         p = self.data.site_xpos[self.imu].copy()
         iv = (p - self.imu_pos)/DT
         # Pose is set by the kinematic chassis; derive the IMU signal at its actual lever arm.

@@ -4,11 +4,11 @@
       -8.0,
       0.0
     ],
-    "distance_travelled_m": 1.9723170588204635,
-    "final_goal_error_m": 0.05295548306014779,
-    "peak_climb_m": 0.20196662662992737,
-    "localized_xy_rmse_in_motion_m": 0.020539431165983092,
-    "localized_xy_max_in_motion_m": 0.04317481060058814,
+    "distance_travelled_m": 2.0029048341239357,
+    "final_goal_error_m": 0.030725380185231663,
+    "peak_climb_m": 0.2023719677072951,
+    "localized_xy_rmse_in_motion_m": 0.02761169824529889,
+    "localized_xy_max_in_motion_m": 0.05591771455718279,
     "footprint_guard_stops": 0
   },
   "detour": {
@@ -16,11 +16,11 @@
       -8.0,
       4.7
     ],
-    "distance_travelled_m": 11.89985784243104,
-    "final_goal_error_m": 0.026842594985860658,
-    "peak_climb_m": 0.20330282108922226,
-    "localized_xy_rmse_in_motion_m": 0.02438793483334795,
-    "localized_xy_max_in_motion_m": 0.05714731575772211,
+    "distance_travelled_m": 11.867809501557588,
+    "final_goal_error_m": 0.03680356078290715,
+    "peak_climb_m": 0.20238342479584343,
+    "localized_xy_rmse_in_motion_m": 0.032368982845435636,
+    "localized_xy_max_in_motion_m": 0.08759985498139822,
     "footprint_guard_stops": 0
   },
   "southwest": {
@@ -28,15 +28,15 @@
       -5.65,
       -6.5
     ],
-    "distance_travelled_m": 3.8626163529972204,
-    "final_goal_error_m": 0.028023454748087113,
-    "peak_climb_m": 0.061958565203137916,
-    "localized_xy_rmse_in_motion_m": 0.06628089522122749,
-    "localized_xy_max_in_motion_m": 0.1875626195369136,
+    "distance_travelled_m": 3.9247389017640453,
+    "final_goal_error_m": 0.022705105053373382,
+    "peak_climb_m": 0.06235386298950102,
+    "localized_xy_rmse_in_motion_m": 0.07551826261491174,
+    "localized_xy_max_in_motion_m": 0.17029509969950468,
     "footprint_guard_stops": 0,
     "wave_peaks_crossed": 10,
-    "wave_height_range_m": 0.06125662125263018,
-    "distance_inside_wave_m": 2.453184313321736,
+    "wave_height_range_m": 0.06206661683970871,
+    "distance_inside_wave_m": 2.4567026730913213,
     "spawn_xy": [
       -9.5,
       -6.5
@@ -48,15 +48,15 @@
       5.65,
       6.5
     ],
-    "distance_travelled_m": 3.8367854763099634,
-    "final_goal_error_m": 0.03988486721648543,
-    "peak_climb_m": 0.06379503443074769,
-    "localized_xy_rmse_in_motion_m": 0.06011879995895804,
-    "localized_xy_max_in_motion_m": 0.16307225281502635,
+    "distance_travelled_m": 3.9651422002244163,
+    "final_goal_error_m": 0.05125152891714405,
+    "peak_climb_m": 0.06657458708319292,
+    "localized_xy_rmse_in_motion_m": 0.07609382698608029,
+    "localized_xy_max_in_motion_m": 0.14785249271411074,
     "footprint_guard_stops": 0,
     "wave_peaks_crossed": 10,
-    "wave_height_range_m": 0.06313563545626605,
-    "distance_inside_wave_m": 2.4527323248373705,
+    "wave_height_range_m": 0.06788815627485098,
+    "distance_inside_wave_m": 2.445211195778704,
     "spawn_xy": [
       9.5,
       6.5

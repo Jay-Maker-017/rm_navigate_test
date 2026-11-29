@@ -1,6 +1,7 @@
 {
   "north_far": {
     "gate": "north_far",
+    "direction": 1,
     "spawn_xy": [
       -2.35,
       6.92
@@ -10,15 +11,23 @@
       6.92
     ],
     "measured_clearance_m": 0.2490853337199479,
-    "final_goal_error_m": 0.06762233012003616,
-    "max_cross_track_under_roof_m": 0.008837647440037344,
-    "max_localization_error_m": 0.041584793039902014,
+    "align_distance_from_roof_center_m": 1.9503262248814057,
+    "gimbal_home_distance_from_roof_center_m": 0.7278234719808415,
+    "fold_distance_from_roof_center_m": 0.7223715732116556,
+    "unfold_distance_from_roof_center_m": 0.5853459529359505,
+    "final_goal_error_m": 0.027058925846122406,
+    "max_cross_track_under_roof_m": 0.022362524931434535,
+    "max_localization_error_m": 0.04141665840776925,
     "footprint_guard_stops": 0,
     "interlock_ticks": 0,
-    "spin_after_exit_rad_s": 0.9999999979921527
+    "chassis_ground_spin_rad_s": 4.0,
+    "gimbal_ground_spin_rad_s": -3.1417654806115194,
+    "gimbal_joint_spin_rad_s": -7.140134300275138,
+    "gimbal_ground_spin_while_approaching_rad_s": -3.1414644968731587
   },
   "north_near": {
     "gate": "north_near",
+    "direction": 1,
     "spawn_xy": [
       -2.65,
       5.84
@@ -28,15 +37,23 @@
       5.88
     ],
     "measured_clearance_m": 0.24908550618393804,
-    "final_goal_error_m": 0.0013013594397163386,
-    "max_cross_track_under_roof_m": 0.005334360613235667,
-    "max_localization_error_m": 0.03629467264236473,
+    "align_distance_from_roof_center_m": 1.366113528375028,
+    "gimbal_home_distance_from_roof_center_m": 0.7057496088011829,
+    "fold_distance_from_roof_center_m": 0.7005862510756607,
+    "unfold_distance_from_roof_center_m": 0.570228263196825,
+    "final_goal_error_m": 0.018198582929362186,
+    "max_cross_track_under_roof_m": 0.0057546344017307405,
+    "max_localization_error_m": 0.03932045439265876,
     "footprint_guard_stops": 0,
     "interlock_ticks": 0,
-    "spin_after_exit_rad_s": 0.9999999993649182
+    "chassis_ground_spin_rad_s": 4.0,
+    "gimbal_ground_spin_rad_s": -3.1414896638407073,
+    "gimbal_joint_spin_rad_s": -7.140069917068693,
+    "gimbal_ground_spin_while_approaching_rad_s": -3.141450708311433
   },
   "north_road": {
     "gate": "north_road",
+    "direction": 1,
     "spawn_xy": [
       4.85,
       4.17
@@ -45,16 +62,25 @@
       4.85,
       6.42
     ],
-    "measured_clearance_m": 0.26922218277917564,
-    "final_goal_error_m": 0.00784477308325991,
-    "max_cross_track_under_roof_m": 0.01054676491395412,
-    "max_localization_error_m": 0.062159453827361565,
+    "measured_clearance_m": 0.26922216476749355,
+    "align_distance_from_roof_center_m": 0.6768838606112766,
+    "gimbal_home_distance_from_roof_center_m": 0.6716777983598066,
+    "fold_distance_from_roof_center_m": 0.6716777983598066,
+    "unfold_distance_from_roof_center_m": 0.569388553167137,
+    "final_goal_error_m": 0.011618418698982573,
+    "max_cross_track_under_roof_m": 0.004811001697132333,
+    "max_localization_error_m": 0.06755390902280316,
     "footprint_guard_stops": 0,
     "interlock_ticks": 0,
-    "spin_after_exit_rad_s": 0.9999999979921527
+    "chassis_ground_spin_rad_s": 4.0,
+    "gimbal_ground_spin_rad_s": -3.1416682397521654,
+    "gimbal_joint_spin_rad_s": -7.141267717577406,
+    "mesh_side_wall_margin_m": 0.08189685028419946,
+    "centerline_x_m": 4.686
   },
   "south_far": {
     "gate": "south_far",
+    "direction": 1,
     "spawn_xy": [
       2.35,
       -6.92
@@ -64,15 +90,23 @@
       -6.92
     ],
     "measured_clearance_m": 0.24908533446211872,
-    "final_goal_error_m": 0.03520107576322453,
-    "max_cross_track_under_roof_m": 0.011412423893411017,
-    "max_localization_error_m": 0.06308811974045334,
+    "align_distance_from_roof_center_m": 1.946614224825868,
+    "gimbal_home_distance_from_roof_center_m": 0.6923468891255027,
+    "fold_distance_from_roof_center_m": 0.689870977039839,
+    "unfold_distance_from_roof_center_m": 0.5765537516076631,
+    "final_goal_error_m": 0.01601851177624606,
+    "max_cross_track_under_roof_m": 0.005019400822588338,
+    "max_localization_error_m": 0.0356254102470405,
     "footprint_guard_stops": 0,
     "interlock_ticks": 0,
-    "spin_after_exit_rad_s": 0.9999999997991238
+    "chassis_ground_spin_rad_s": 4.0,
+    "gimbal_ground_spin_rad_s": -3.141764679280412,
+    "gimbal_joint_spin_rad_s": -7.140134939893832,
+    "gimbal_ground_spin_while_approaching_rad_s": -3.141810918736776
   },
   "south_near": {
     "gate": "south_near",
+    "direction": 1,
     "spawn_xy": [
       2.65,
       -5.88
@@ -82,15 +116,23 @@
       -5.88
     ],
     "measured_clearance_m": 0.2490851425141123,
-    "final_goal_error_m": 0.022308155893663726,
-    "max_cross_track_under_roof_m": 0.0057238055318888925,
-    "max_localization_error_m": 0.05869881744512308,
+    "align_distance_from_roof_center_m": 1.3405165125445193,
+    "gimbal_home_distance_from_roof_center_m": 0.7059657327424927,
+    "fold_distance_from_roof_center_m": 0.7031697941782754,
+    "unfold_distance_from_roof_center_m": 0.5653607945753815,
+    "final_goal_error_m": 0.022847644861531295,
+    "max_cross_track_under_roof_m": 0.006945961425819824,
+    "max_localization_error_m": 0.02948981790749187,
     "footprint_guard_stops": 0,
     "interlock_ticks": 0,
-    "spin_after_exit_rad_s": 0.9999999988707757
+    "chassis_ground_spin_rad_s": 4.0,
+    "gimbal_ground_spin_rad_s": -3.141638855203166,
+    "gimbal_joint_spin_rad_s": -7.140398746314687,
+    "gimbal_ground_spin_while_approaching_rad_s": -3.1420489791696538
   },
   "south_road": {
     "gate": "south_road",
+    "direction": 1,
     "spawn_xy": [
       -4.85,
       -4.17
@@ -99,16 +141,183 @@
       -4.85,
       -6.42
     ],
-    "measured_clearance_m": 0.2692202906207662,
-    "final_goal_error_m": 0.04355991714395432,
-    "max_cross_track_under_roof_m": 0.008280289932689477,
-    "max_localization_error_m": 0.047740686910006554,
+    "measured_clearance_m": 0.26922027198941323,
+    "align_distance_from_roof_center_m": 0.6569654928124189,
+    "gimbal_home_distance_from_roof_center_m": 0.6556960186455116,
+    "fold_distance_from_roof_center_m": 0.6556960186455116,
+    "unfold_distance_from_roof_center_m": 0.554261624448583,
+    "final_goal_error_m": 0.013790915551550936,
+    "max_cross_track_under_roof_m": 0.007165682607713997,
+    "max_localization_error_m": 0.04059109625647468,
     "footprint_guard_stops": 0,
     "interlock_ticks": 0,
-    "spin_after_exit_rad_s": 0.9999999964298922
+    "chassis_ground_spin_rad_s": 4.0,
+    "gimbal_ground_spin_rad_s": -3.1416681959105297,
+    "gimbal_joint_spin_rad_s": -7.141267698219644,
+    "mesh_side_wall_margin_m": 0.08634179831945099,
+    "centerline_x_m": -4.686
+  },
+  "north_far_reverse": {
+    "gate": "north_far",
+    "direction": -1,
+    "spawn_xy": [
+      2.35,
+      6.92
+    ],
+    "goal_xy": [
+      -2.35,
+      6.92
+    ],
+    "measured_clearance_m": 0.2490853337199479,
+    "align_distance_from_roof_center_m": 1.9552913492011246,
+    "gimbal_home_distance_from_roof_center_m": 0.7116739369474352,
+    "fold_distance_from_roof_center_m": 0.7088788213376447,
+    "unfold_distance_from_roof_center_m": 0.5630852497060337,
+    "final_goal_error_m": 0.012967208285458975,
+    "max_cross_track_under_roof_m": 0.009679883741067208,
+    "max_localization_error_m": 0.04973024098046218,
+    "footprint_guard_stops": 0,
+    "interlock_ticks": 0,
+    "chassis_ground_spin_rad_s": 4.0,
+    "gimbal_ground_spin_rad_s": -3.141320437519613,
+    "gimbal_joint_spin_rad_s": -7.140243122668034,
+    "gimbal_ground_spin_while_approaching_rad_s": -3.1416705841095904
+  },
+  "north_near_reverse": {
+    "gate": "north_near",
+    "direction": -1,
+    "spawn_xy": [
+      2.0,
+      5.88
+    ],
+    "goal_xy": [
+      -2.65,
+      5.84
+    ],
+    "measured_clearance_m": 0.24908550618393804,
+    "align_distance_from_roof_center_m": 2.5428037776937766,
+    "gimbal_home_distance_from_roof_center_m": 0.703311943489445,
+    "fold_distance_from_roof_center_m": 0.7024588455367691,
+    "unfold_distance_from_roof_center_m": 0.568224576721669,
+    "final_goal_error_m": 0.020086955369387035,
+    "max_cross_track_under_roof_m": 0.005962749955895852,
+    "max_localization_error_m": 0.04806976551257643,
+    "footprint_guard_stops": 0,
+    "interlock_ticks": 0,
+    "chassis_ground_spin_rad_s": 4.0,
+    "gimbal_ground_spin_rad_s": -3.1416807889824483,
+    "gimbal_joint_spin_rad_s": -7.140732413189021,
+    "gimbal_ground_spin_while_approaching_rad_s": -3.1417399412488667
+  },
+  "north_road_reverse": {
+    "gate": "north_road",
+    "direction": -1,
+    "spawn_xy": [
+      4.85,
+      6.42
+    ],
+    "goal_xy": [
+      4.85,
+      4.17
+    ],
+    "measured_clearance_m": 0.26922216476749355,
+    "align_distance_from_roof_center_m": 0.6822029136455123,
+    "gimbal_home_distance_from_roof_center_m": 0.6788517902271982,
+    "fold_distance_from_roof_center_m": 0.6788517902271982,
+    "unfold_distance_from_roof_center_m": 0.5655574961312171,
+    "final_goal_error_m": 0.024079478782114284,
+    "max_cross_track_under_roof_m": 0.006433510530797548,
+    "max_localization_error_m": 0.04149289394007263,
+    "footprint_guard_stops": 0,
+    "interlock_ticks": 0,
+    "chassis_ground_spin_rad_s": 4.0,
+    "gimbal_ground_spin_rad_s": -3.14171886386565,
+    "gimbal_joint_spin_rad_s": -7.141784036064969,
+    "mesh_side_wall_margin_m": 0.09478083645976931,
+    "centerline_x_m": 4.686
+  },
+  "south_far_reverse": {
+    "gate": "south_far",
+    "direction": -1,
+    "spawn_xy": [
+      -2.35,
+      -6.92
+    ],
+    "goal_xy": [
+      2.35,
+      -6.92
+    ],
+    "measured_clearance_m": 0.24908533446211872,
+    "align_distance_from_roof_center_m": 1.96008764841315,
+    "gimbal_home_distance_from_roof_center_m": 0.6881733910097487,
+    "fold_distance_from_roof_center_m": 0.6838251723714375,
+    "unfold_distance_from_roof_center_m": 0.5840460120195394,
+    "final_goal_error_m": 0.06733225086017591,
+    "max_cross_track_under_roof_m": 0.012126541038805172,
+    "max_localization_error_m": 0.042105889252313504,
+    "footprint_guard_stops": 0,
+    "interlock_ticks": 0,
+    "chassis_ground_spin_rad_s": 4.0,
+    "gimbal_ground_spin_rad_s": -3.1417673414767977,
+    "gimbal_joint_spin_rad_s": -7.140135418449105,
+    "gimbal_ground_spin_while_approaching_rad_s": -3.1413335639020046
+  },
+  "south_near_reverse": {
+    "gate": "south_near",
+    "direction": -1,
+    "spawn_xy": [
+      -2.0,
+      -5.88
+    ],
+    "goal_xy": [
+      2.65,
+      -5.88
+    ],
+    "measured_clearance_m": 0.2490851425141123,
+    "align_distance_from_roof_center_m": 2.5694475907240175,
+    "gimbal_home_distance_from_roof_center_m": 0.7043962249260207,
+    "fold_distance_from_roof_center_m": 0.7003670219915714,
+    "unfold_distance_from_roof_center_m": 0.5700055677288723,
+    "final_goal_error_m": 0.013614356916978697,
+    "max_cross_track_under_roof_m": 0.014808880306136807,
+    "max_localization_error_m": 0.040558780509149524,
+    "footprint_guard_stops": 0,
+    "interlock_ticks": 0,
+    "chassis_ground_spin_rad_s": 4.0,
+    "gimbal_ground_spin_rad_s": -3.1416801503575065,
+    "gimbal_joint_spin_rad_s": -7.140741619659644,
+    "gimbal_ground_spin_while_approaching_rad_s": -3.141463149636614
+  },
+  "south_road_reverse": {
+    "gate": "south_road",
+    "direction": -1,
+    "spawn_xy": [
+      -4.85,
+      -6.42
+    ],
+    "goal_xy": [
+      -4.85,
+      -4.17
+    ],
+    "measured_clearance_m": 0.26922027198941323,
+    "align_distance_from_roof_center_m": 0.675082662164324,
+    "gimbal_home_distance_from_roof_center_m": 0.6741282907133224,
+    "fold_distance_from_roof_center_m": 0.6741282907133224,
+    "unfold_distance_from_roof_center_m": 0.5456011986667368,
+    "final_goal_error_m": 0.019360961038802225,
+    "max_cross_track_under_roof_m": 0.012237457935843743,
+    "max_localization_error_m": 0.09919315446911063,
+    "footprint_guard_stops": 0,
+    "interlock_ticks": 0,
+    "chassis_ground_spin_rad_s": 4.0,
+    "gimbal_ground_spin_rad_s": -3.1416683367021823,
+    "gimbal_joint_spin_rad_s": -7.142227627914359,
+    "mesh_side_wall_margin_m": 0.09286758918352661,
+    "centerline_x_m": -4.686
   },
   "disturbed_north_far": {
     "gate": "north_far",
+    "direction": 1,
     "spawn_xy": [
       -2.45,
       6.92
@@ -118,11 +327,18 @@
       6.92
     ],
     "measured_clearance_m": 0.2490853337199479,
-    "final_goal_error_m": 0.023696056501639005,
-    "max_cross_track_under_roof_m": 0.002827881455621295,
-    "max_localization_error_m": 0.06297823710563455,
+    "align_distance_from_roof_center_m": 1.971299453101823,
+    "gimbal_home_distance_from_roof_center_m": 0.7120882599221493,
+    "fold_distance_from_roof_center_m": 0.7093980894451223,
+    "unfold_distance_from_roof_center_m": 0.5758888435136518,
+    "final_goal_error_m": 0.032030678449341536,
+    "max_cross_track_under_roof_m": 0.003035422257302578,
+    "max_localization_error_m": 0.04865769634398899,
     "footprint_guard_stops": 0,
-    "interlock_ticks": 19,
-    "spin_after_exit_rad_s": 0.9999999998870261
+    "interlock_ticks": 16,
+    "chassis_ground_spin_rad_s": 4.0,
+    "gimbal_ground_spin_rad_s": -3.141458694154064,
+    "gimbal_joint_spin_rad_s": -7.140125645427558,
+    "gimbal_ground_spin_while_approaching_rad_s": -3.141512287639014
   }
 }

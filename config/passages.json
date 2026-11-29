@@ -1,8 +1,8 @@
 [
-  {"name": "north_far",  "center": [0.0, 6.92],    "axis": [1, 0],  "staging": [-1.95, 1.95], "floor_ceiling": 0.23, "roof_half_depth": 0.175, "width": 0.80},
-  {"name": "north_near", "center": [-0.945, 5.88], "axis": [1, 0],  "staging": [-1.35, 2.55], "floor_ceiling": 0.205,"roof_half_depth": 0.175, "width": 0.80},
-  {"name": "north_road", "center": [4.85, 5.24],   "axis": [0, 1],  "staging": [-0.70, 0.85], "floor_ceiling": 0.37, "roof_half_depth": 0.175, "width": 0.80},
-  {"name": "south_far",  "center": [0.0, -6.92],   "axis": [-1, 0], "staging": [-1.95, 1.95], "floor_ceiling": 0.23, "roof_half_depth": 0.175, "width": 0.80},
-  {"name": "south_near", "center": [0.945, -5.88], "axis": [-1, 0], "staging": [-1.35, 2.55], "floor_ceiling": 0.205,"roof_half_depth": 0.175, "width": 0.80},
-  {"name": "south_road", "center": [-4.85, -5.24], "axis": [0, -1], "staging": [-0.70, 0.85], "floor_ceiling": 0.37, "roof_half_depth": 0.175, "width": 0.80}
+  {"name": "north_far",  "center": [0.0, 6.92],    "axis": [1, 0],  "lane": [-1.95, 1.95], "floor_ceiling": 0.23, "roof_half_depth": 0.20, "width": 0.80, "early_align": true},
+  {"name": "north_near", "center": [-0.945, 5.88], "axis": [1, 0],  "lane": [-1.35, 2.55], "floor_ceiling": 0.205,"roof_half_depth": 0.20, "width": 0.80, "early_align": true},
+  {"name": "north_road", "center": [4.686, 5.24],   "axis": [0, 1],  "lane": [-0.70, 0.85], "floor_ceiling": 0.37, "roof_half_depth": 0.18, "width": 0.80, "measure_walls": true},
+  {"name": "south_far",  "center": [0.0, -6.92],   "axis": [-1, 0], "lane": [-1.95, 1.95], "floor_ceiling": 0.23, "roof_half_depth": 0.20, "width": 0.80, "early_align": true},
+  {"name": "south_near", "center": [0.945, -5.88], "axis": [-1, 0], "lane": [-1.35, 2.55], "floor_ceiling": 0.205,"roof_half_depth": 0.20, "width": 0.80, "early_align": true},
+  {"name": "south_road", "center": [-4.686, -5.24], "axis": [0, -1], "lane": [-0.70, 0.85], "floor_ceiling": 0.37, "roof_half_depth": 0.18, "width": 0.80, "measure_walls": true}
 ]

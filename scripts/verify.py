@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 RUNS = ROOT / "artifacts" / "runs"
 
 
-def drive_case(name, target, spawn=None, yaw=None, extra_args=(), domain=None):
+def drive_case(name, target, spawn=None, yaw=None, extra_args=(), domain=None, arrival_samples=8):
     RUNS.mkdir(parents=True, exist_ok=True)
     csv_path = RUNS / (name+".csv")
     log_path = RUNS / (name+".log")
@@ -41,7 +41,7 @@ def drive_case(name, target, spawn=None, yaw=None, extra_args=(), domain=None):
                     with csv_path.open() as f:
                         rows = [r for r in csv.DictReader(f) if r.get("guard_stops") is not None]
                     reached = [r for r in rows if r["status"] == "ARRIVED"]
-                    if len(reached) >= 8:
+                    if len(reached) >= arrival_samples:
                         break
                     bad = next((r["status"] for r in rows if r["status"] in
                                 ("GOAL_UNREACHABLE", "START_BLOCKED", "NO_PATH",

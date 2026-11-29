@@ -13,6 +13,30 @@ from rm_nav.geometry import arena_caster
 from rm_nav.passages import PASSAGES, PROFILE
 
 
+def side_walls(caster, passage, dist, center_floor):
+    along = np.linspace(-passage.roof_half_depth-.04, passage.roof_half_depth+.04, 111)
+    heights = [.035, .09, .15, .215]
+    u, h = np.meshgrid(along, heights)
+    floor = np.interp(u, dist, center_floor)
+    origins = np.column_stack((passage.point(u.ravel()), (floor+h).ravel()))
+    edges = []
+    for sign in (-1, 1):
+        direction = np.r_[sign*passage.side, 0.]
+        hit, ray, tri = caster.intersects_location(origins, np.broadcast_to(direction, origins.shape),
+                                                   multiple_hits=False)
+        _, v = passage.coordinates(hit[:, :2])
+        faces = np.abs(caster.mesh.face_normals[tri] @ direction) > .97
+        valid = faces & (sign*v > .25) & (sign*v < .65)
+        if valid.sum() < len(origins)//2:
+            raise ValueError(f"Missing side wall faces in {passage.name}")
+        edges.append((u.ravel()[ray[valid]], v[valid]))
+    left, right = edges[0][1].max(), edges[1][1].min()
+    if abs((left+right)*.5) > .01 or abs(right-left-passage.width) > .025:
+        raise ValueError(f"Lane in {passage.name} disagrees with the sampled wall faces: {left:.3f}, {right:.3f}")
+    padding = along[1]-along[0]
+    return [min(u.min() for u, _ in edges)-padding, max(u.max() for u, _ in edges)+padding, left, right]
+
+
 def bake_passages():
     model = mujoco.MjModel.from_xml_path(str(ASSETS / "arena.xml"))
     data = mujoco.MjData(model)
@@ -20,7 +44,7 @@ def bake_passages():
     caster = arena_caster(model, data)
     arrays = {}
     for p in PASSAGES:
-        dist = np.linspace(p.staging[0]-.16, p.staging[1]+.16, 401)
+        dist = np.linspace(p.lane[0]-.16, p.lane[1]+.16, 401)
         side = np.linspace(-.34, .34, 35)
         s, d = np.meshgrid(side, dist)
         xy = p.point(d.ravel(), s.ravel())
@@ -50,6 +74,10 @@ def bake_passages():
         arrays[p.name+"_side"] = side
         arrays[p.name+"_headroom"] = measured
         print(f"{p.name}: min measured clearance {measured:.3f} m")
+        if p.measure_walls:
+            bounds = side_walls(caster, p, dist, floor.reshape(d.shape)[:, len(side)//2])
+            arrays[p.name+"_walls"] = bounds
+            print(f"{p.name}: side walls {bounds[2]:+.3f}, {bounds[3]:+.3f} m from centreline")
     np.savez_compressed(PROFILE, **arrays)
 
 

@@ -16,10 +16,12 @@ from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import QoSDurabilityPolicy, QoSProfile
 from rclpy.signals import SignalHandlerOptions
+from scipy.spatial.transform import Rotation
 from std_msgs.msg import String
 from sensor_msgs.msg import JointState
 
 from .common import ASSETS
+from .gimbal import ground_heading, wrap
 from .terrain import Terrain
 from .window_layout import place_paired
 
@@ -179,7 +181,9 @@ class Window(QWidget):
         self.node.create_subscription(String, "/navigation_status", self.on_status, LATCH)
         self.capture = capture
         self.capture_state = capture_state
-        self.rates = {}
+        self.joint_stamp = None
+        self.spin_sample = None
+        self.spin_rates = None
         self.tracking_from = None
         self.last_pose = None
         self.joints = {}
@@ -219,7 +223,7 @@ class Window(QWidget):
 
     def on_joints(self, msg):
         self.joints = dict(zip(msg.name, msg.position))
-        self.rates = dict(zip(msg.name, msg.velocity))
+        self.joint_stamp = msg.header.stamp.sec*1_000_000_000 + msg.header.stamp.nanosec
 
     def update_frame(self):
         try:
@@ -246,9 +250,21 @@ class Window(QWidget):
             pitch = math.degrees(math.asin(np.clip(2.*(q.w*q.y-q.z*q.x), -1., 1.)))
             gimbal = math.degrees(self.joints.get("large_yaw", 0))%360
             roll = math.degrees(self.joints.get("fold_roll", 0))
-            rate = self.rates.get("large_yaw", 0)
+            sample_time = stamp.sec*1_000_000_000 + stamp.nanosec
+            if sample_time == self.joint_stamp and "large_yaw" in self.joints:
+                rot = Rotation.from_quat([q.x, q.y, q.z, q.w]).as_matrix()
+                base = ground_heading(rot)
+                gun = ground_heading(rot, self.joints["large_yaw"])
+                if self.spin_sample is not None:
+                    t, previous_base, previous_gun = self.spin_sample
+                    dt = (sample_time-t)*1e-9
+                    if 0. < dt < .25:
+                        self.spin_rates = (wrap(base-previous_base)/dt, wrap(gun-previous_gun)/dt)
+                self.spin_sample = (sample_time, base, gun)
+            spin = (" " if self.spin_rates is None else
+                    f"   ·   Ground spin  base {self.spin_rates[0]:+.2f}  gimbal {self.spin_rates[1]:+.2f} rad/s")
             self.telemetry.setText(f"z {p.z:.2f} m   pitch {pitch:+.0f}°   ·   "
-                                   f"yaw {round(gimbal)%360}° ({rate:+.2f} rad/s)   roll {roll:.0f}°")
+                                   f"yaw {round(gimbal)%360}°   roll {roll:.0f}°{spin}")
             self.dirty = True
         if self.dirty and not self.isMinimized():
             self.view.image = self.scene.render()
