@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+.pytest_cache/
+upstream/
+build/
+install/
+log/
+artifacts/runs/
+assets/arena.obj
+assets/arena.xml
+assets/prior.pcd
+assets/terrain.npz
+assets/passages.npz

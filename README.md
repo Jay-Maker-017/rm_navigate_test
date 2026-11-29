@@ -1,0 +1,117 @@
+# RM27 单雷达导航仿真（WSL / MuJoCo）
+
+打开 WSL 终端，运行：
+
+```bash
+cd ~/rm_navigate_test && ./scripts/run.sh
+```
+
+默认同时打开二维导航和 MuJoCo 三维窗口。等二维窗口右下角显示 `LOCALIZED`，在蓝色区域**单击**一个点即可导航。黄箭头是 Point-LIO + 先验重定位给出的实时位姿，青线是 Nav2 全局路径，绿线是 MPC 预测，橙圈是目标。到点显示 `ARRIVED`。浅蓝边缘代价较高，灰色不可通行；隔开的蓝色区域需要从对应区域起车。按住 Shift 单击可在附近重新给定位置，保持上次估计的朝向。关闭二维窗口，或在启动终端按 Ctrl+C 结束。
+
+三维窗口使用与仿真相同的 RM27 网格和车辆模型，读取同一台仿真车的实时三维姿态。默认 `Follow` 跟车；点 `Arena` 切换全场，拖动旋转视角，滚轮缩放。青线显示 Nav2 路径，橙色短桩标记目标；底部显示仿真高度、车体俯仰和云台实测角度及转速。二维位置仍来自 Point-LIO 和重定位。只开二维可用 `./scripts/run.sh viewer:=false`；无界面可用 `gui:=false`。
+
+窗口通过 WSLg 显示。本机的 ROS 节点、MuJoCo 和界面都在 WSL 中运行，不需要启动 Windows 仿真器、TCP 转发或 X Server。可另外启动 RViz（本机 Mesa/llvmpipe 可能报代价地图着色器错误）：
+
+```bash
+./scripts/run.sh gui:=false rviz:=true
+```
+
+可以用脚本直接给定场地坐标（米），或指定起点 `spawn:=x,y` 和朝向 `yaw:=弧度`：
+
+```bash
+./scripts/run.sh demo:=-8.0,0.0
+./scripts/run.sh gui:=false demo:=-8.0,4.7 csv:=artifacts/runs/manual.csv
+```
+
+第一条从默认起点 `(-8,-2)` 驶上约 20 cm 的缓坡。第二条绕过挡住直达路线的地形后到点。可直接观察两段波浪路：
+
+```bash
+# 左下波浪路
+./scripts/run.sh spawn:=-9.5,-6.5 demo:=-5.65,-6.5
+# 右上波浪路
+./scripts/run.sh spawn:=9.5,6.5 yaw:=3.141592653589793 demo:=5.65,6.5
+```
+
+右上演示让车头朝场内起步，左侧雷达能看到更多可用于定位的结构。波浪段的重复几何会降低单雷达在部分朝向的定位精度。底盘沿地形改变高度和俯仰，假设动力充足；仿真未计算轮胎打滑、悬架或扭矩。
+
+启动时的先验位姿默认故意偏置 `seed_bias:=0.30,-0.20`，可以改成相对于起点的其他已知小偏差。
+
+## 云台自转与六个狗洞
+
+正常行驶和等待时，大 yaw 相对底盘以 **1 rad/s** 自转。可以用 `chassis_spin:=0.20` 模拟底盘同时自转（默认底盘不自转）。二维地图的紫线标记狗洞；点选洞另一侧目标即可交给 Nav2 规划。全局路线只有在实际经过洞时才触发过洞流程。
+
+下面的命令打开两个窗口，演示北侧远高地隧道，并在过洞途中给云台施加一次仿真扭矩：
+
+```bash
+cd ~/rm_navigate_test && ./scripts/run.sh spawn:=-2.45,6.92 yaw:=0.15 demo:=2.35,6.92 chassis_spin:=0.20 gimbal_bump_at:=13.3
+```
+
+车先在洞外停车对齐中线，等大 yaw 转到相对车头 0° 并稳定，再折叠 Roll、收好小 yaw。随后底盘锁住航向、由 MPC 限速过洞；出洞并展开后自动恢复两轴各自原来的运动。碰撞扰动造成回正误差超限时，底盘立即停止推进，等姿态恢复再走。此演示中的 `gimbal_bump_at` 单位为启动后的仿真秒；不传则无人工扰动。其余五处的可复现坐标在 [六洞验收](artifacts/passage_verification.json)。
+
+## 地图、车体和 ROS 接口
+
+- **场地**：使用本机已有的 `GROUND_RM27.glb`。它的 Open CASCADE 装配名 `00_RMUC20270001_ASM` 与用户提供的 `RMUC2027_V1.0.0.stp` 一致，尺寸为 28 × 16 m；文件指纹见 [assets/SOURCES.md](assets/SOURCES.md)。项目已经复制一份到 WSL。本地构建从该网格生成 MuJoCo 场地、8 cm 栅格、约 49 万点的二进制先验 PCD。glTF 的 `(x,y,z)` 转为 `(x,-z,y)`，场地、代价地图和先验点云共用这个坐标。测试使用的是该 RM27 场地。
+- **底盘与云台**：保留全向运动学底盘，车身贴合地形高度和坡向。三维视图使用龟步 SolidWorks 总装的现有 CAD 导出，车架、舵轮、全向轮、云台、折叠臂和雷达随对应关节显示。仿真中的 yaw 和折叠关节有惯量、限幅和反馈；底盘和洞口采用几何联锁，不做整车接触动力学。
+- **雷达**：只启用左 MID-360。雷达随大 yaw 转动，固定外参在 `config/robot.json`；按每批点的实测关节角把扫描变换到固定于底盘的虚拟 IMU 坐标，包含旋转和偏心位移。Point-LIO 继续用 200 Hz IMU 和带逐点时间的 10 Hz 扫描做整车运动补偿与里程计。原始扫描仍可输出。实车若只使用雷达内置的随动 IMU，不能直接复用此虚拟 IMU 配置。
+- **定位**：使用北极熊 [pb2025_sentry_nav](https://github.com/SMBU-PolarBear-Robotics-Team/pb2025_sentry_nav) 固定提交中的原版 `point_lio` 和 `small_gicp_relocalization`。Point-LIO 输出 `odom → base_link` 所用的里程计及已配准扫描；small_gicp 提供对齐先验 PCD 的候选变换，桥接在重力对齐的坐标系内复核附近的平移和偏航候选，再发布 `map → odom`。定位数据过期或对齐质量不足时停驶。仿真真值用于三维显示和评估，导航使用 `/base_pose`。
+- **规划**：全局使用 ROS 2 Nav2 的 NavFn A*，局部使用 OSQP 求解 1.4 秒滚动预测，约束速度、加速度和足迹净空。普通路段底盘可横移，默认保持车头方向。局部轨迹不安全时会停车并尝试重规划。
+- **通行性**：沿垂直射线寻找有净空的支撑面，根据相邻格高差、坡度、缺失支撑和底盘膨胀生成代价。一般路面最大坡度 23°、最大格间高差 6 cm、垂直净空 34 cm、规划膨胀半径 40 cm。在左下及右上两段已知波浪路的范围内，格间高差上限为 6.5 cm；侧墙、落差、坡度和足迹净空仍照常检查。两段波浪路把场地主要分区连通。阈值和区域在 `config/robot.json` 中；坡度、高差和足迹配置会在启动时重新分类，修改净空或网格分辨率需重新生成场地资产。栅格是单层 2.5D，六个经官方图纸和网格复核的狗洞显式选择梁下地面；不在清单中的重叠地形仍按原净空规则选一层。六个洞的中心、轴线和停车点见 `config/passages.json`。
+
+常用 ROS 话题：
+
+| 话题 | 用途 |
+| --- | --- |
+| `/map` | 先验代价地图，100 为不可通行 |
+| `/clicked_point`、`/goal_pose` | 地图坐标系的目标点 |
+| `/initialpose` | 附近的位置和朝向初值，用于重新重定位 |
+| `/base_pose`、`/tf` | 定位输出 |
+| `/global_path`、`/mpc_prediction` | Nav2 和 MPC 路径 |
+| `/livox/lidar` | 左 MID-360 原始扫描 |
+| `/livox/lidar_compensated`、`/livox/imu` | Point-LIO 的雷达与固定 IMU 输入 |
+| `/joint_states` | 实测大 yaw、折叠 Roll 和小 yaw 的角度及速度 |
+| `/cmd_vel`、`/navigation_status` | 底盘控制及状态 |
+| `/sim/ground_truth` | 仿真真值，供三维窗口和验收使用 |
+
+从另一 WSL 终端看 ROS 话题时先执行：
+
+```bash
+source /opt/ros/humble/setup.bash
+source install/setup.bash
+export ROS_DOMAIN_ID=27 ROS_LOCALHOST_ONLY=1
+ros2 topic echo /navigation_status
+```
+
+## 从源重建
+
+本机环境已部署。另一台 Ubuntu 22.04 / ROS 2 Humble WSL 若要复现，先安装缺失依赖：
+
+```bash
+sudo apt install python3-venv python3-pyqt5 python3-colcon-common-extensions \
+  git build-essential cmake libgl1 libglfw3 libpcl-dev libgoogle-glog-dev \
+  ros-humble-pcl-ros ros-humble-nav2-planner ros-humble-nav2-navfn-planner \
+  ros-humble-nav2-lifecycle-manager
+python3 -m venv --system-site-packages .venv
+.venv/bin/python -m pip install -r requirements.txt
+./scripts/build_ros.sh
+./scripts/run.sh
+```
+
+`build_ros.sh` 只构建需要的北极熊包及其固定版本依赖。RM27 GLB、龟步网格和模型配置已随本地 Git 保存。首次启动从仓库里的 GLB 生成栅格和先验点云，之后直接复用。可运行 `./scripts/import_rm27.sh` 手动重建，也可以把同版本 GLB 的路径作为参数更新地图。仅在更新龟步模型时，用 `.venv/bin/python scripts/import_guibu.py /path/to/robot_passage_sim` 导入新的网格和配置。栅格、先验点云和编译产物不进 Git。
+
+若要在 WSL 中尝试用 Open CASCADE 从 STEP 重导，可在已有虚拟环境中运行 `.venv/bin/python -m pip install cadquery-ocp==7.8.1.1.post1`，再运行 `.venv/bin/python scripts/step_to_glb.py /path/to/RMUC2027_V1.0.0.stp /path/to/new_rm27.glb`。此工具的单位与轴向转换经过小型 CAD 验证；本次没有完成 653 MB 原场地的重新网格化。工作区已有用于验收的 RM27 GLB，可以独立启动，重导资产需要重新跑验收脚本。
+
+验收入口：
+
+```bash
+.venv/bin/python -m unittest discover -s tests
+.venv/bin/python scripts/verify.py
+.venv/bin/python scripts/verify_passages.py
+```
+
+验证脚本在隔离的 ROS 域中分别跑上坡、绕行和两段波浪路，要求到点、无足迹越界，并检查实际轨迹的起伏和定位误差。日志与轨迹时间序列在 `artifacts/runs/`，摘要在 [verification.json](artifacts/verification.json)。实测记录：[代价地图和轨迹](artifacts/rm27_terrain_preview.png) · [左下三维](artifacts/rm27_wave_mujoco.png) · [右上二维](artifacts/rm27_wave_northeast_navigation.png) · [右上三维](artifacts/rm27_wave_northeast_mujoco.png)。
+
+六洞验收另检查实际位置穿过梁下、底盘对齐、出洞恢复自转，以及施加外部扭矩后停车再恢复。三维实测见 [龟步过洞](artifacts/rm27_guibu_passage.png)。
+
+四座约 249 mm 的低梁与现有 CAD 的某些合页顶点间距不到 1 mm，最小处约有 0.4 mm 重叠。六洞验收验证了导航流程和姿态联锁。上实车前需测量折叠后的净空、底盘间隙、允许坡度和台阶高度。仿真假定底盘动力充足，未模拟轮胎打滑、悬架和驱动扭矩，也未验证动态障碍物。
+
+实车需接入雷达、IMU 和底盘，重新标定外参，并用现场点云核对 CAD 先验。接入第二个雷达时，还需同步时间并标定到同一个 IMU 坐标系。

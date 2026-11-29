@@ -1,0 +1,128 @@
+{
+  "north_far": {
+    "gate": "north_far",
+    "spawn_xy": [
+      -2.35,
+      6.92
+    ],
+    "goal_xy": [
+      2.35,
+      6.92
+    ],
+    "measured_clearance_m": 0.2490853337199479,
+    "final_goal_error_m": 0.06762233012003616,
+    "max_cross_track_under_roof_m": 0.008837647440037344,
+    "max_localization_error_m": 0.041584793039902014,
+    "footprint_guard_stops": 0,
+    "interlock_ticks": 0,
+    "spin_after_exit_rad_s": 0.9999999979921527
+  },
+  "north_near": {
+    "gate": "north_near",
+    "spawn_xy": [
+      -2.65,
+      5.84
+    ],
+    "goal_xy": [
+      2.0,
+      5.88
+    ],
+    "measured_clearance_m": 0.24908550618393804,
+    "final_goal_error_m": 0.0013013594397163386,
+    "max_cross_track_under_roof_m": 0.005334360613235667,
+    "max_localization_error_m": 0.03629467264236473,
+    "footprint_guard_stops": 0,
+    "interlock_ticks": 0,
+    "spin_after_exit_rad_s": 0.9999999993649182
+  },
+  "north_road": {
+    "gate": "north_road",
+    "spawn_xy": [
+      4.85,
+      4.17
+    ],
+    "goal_xy": [
+      4.85,
+      6.42
+    ],
+    "measured_clearance_m": 0.26922218277917564,
+    "final_goal_error_m": 0.00784477308325991,
+    "max_cross_track_under_roof_m": 0.01054676491395412,
+    "max_localization_error_m": 0.062159453827361565,
+    "footprint_guard_stops": 0,
+    "interlock_ticks": 0,
+    "spin_after_exit_rad_s": 0.9999999979921527
+  },
+  "south_far": {
+    "gate": "south_far",
+    "spawn_xy": [
+      2.35,
+      -6.92
+    ],
+    "goal_xy": [
+      -2.35,
+      -6.92
+    ],
+    "measured_clearance_m": 0.24908533446211872,
+    "final_goal_error_m": 0.03520107576322453,
+    "max_cross_track_under_roof_m": 0.011412423893411017,
+    "max_localization_error_m": 0.06308811974045334,
+    "footprint_guard_stops": 0,
+    "interlock_ticks": 0,
+    "spin_after_exit_rad_s": 0.9999999997991238
+  },
+  "south_near": {
+    "gate": "south_near",
+    "spawn_xy": [
+      2.65,
+      -5.88
+    ],
+    "goal_xy": [
+      -2.0,
+      -5.88
+    ],
+    "measured_clearance_m": 0.2490851425141123,
+    "final_goal_error_m": 0.022308155893663726,
+    "max_cross_track_under_roof_m": 0.0057238055318888925,
+    "max_localization_error_m": 0.05869881744512308,
+    "footprint_guard_stops": 0,
+    "interlock_ticks": 0,
+    "spin_after_exit_rad_s": 0.9999999988707757
+  },
+  "south_road": {
+    "gate": "south_road",
+    "spawn_xy": [
+      -4.85,
+      -4.17
+    ],
+    "goal_xy": [
+      -4.85,
+      -6.42
+    ],
+    "measured_clearance_m": 0.2692202906207662,
+    "final_goal_error_m": 0.04355991714395432,
+    "max_cross_track_under_roof_m": 0.008280289932689477,
+    "max_localization_error_m": 0.047740686910006554,
+    "footprint_guard_stops": 0,
+    "interlock_ticks": 0,
+    "spin_after_exit_rad_s": 0.9999999964298922
+  },
+  "disturbed_north_far": {
+    "gate": "north_far",
+    "spawn_xy": [
+      -2.45,
+      6.92
+    ],
+    "goal_xy": [
+      2.35,
+      6.92
+    ],
+    "measured_clearance_m": 0.2490853337199479,
+    "final_goal_error_m": 0.023696056501639005,
+    "max_cross_track_under_roof_m": 0.002827881455621295,
+    "max_localization_error_m": 0.06297823710563455,
+    "footprint_guard_stops": 0,
+    "interlock_ticks": 19,
+    "spin_after_exit_rad_s": 0.9999999998870261
+  }
+}

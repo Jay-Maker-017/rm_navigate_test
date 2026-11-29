@@ -1,0 +1,66 @@
+{
+  "ramp": {
+    "target_xy": [
+      -8.0,
+      0.0
+    ],
+    "distance_travelled_m": 1.9723170588204635,
+    "final_goal_error_m": 0.05295548306014779,
+    "peak_climb_m": 0.20196662662992737,
+    "localized_xy_rmse_in_motion_m": 0.020539431165983092,
+    "localized_xy_max_in_motion_m": 0.04317481060058814,
+    "footprint_guard_stops": 0
+  },
+  "detour": {
+    "target_xy": [
+      -8.0,
+      4.7
+    ],
+    "distance_travelled_m": 11.89985784243104,
+    "final_goal_error_m": 0.026842594985860658,
+    "peak_climb_m": 0.20330282108922226,
+    "localized_xy_rmse_in_motion_m": 0.02438793483334795,
+    "localized_xy_max_in_motion_m": 0.05714731575772211,
+    "footprint_guard_stops": 0
+  },
+  "southwest": {
+    "target_xy": [
+      -5.65,
+      -6.5
+    ],
+    "distance_travelled_m": 3.8626163529972204,
+    "final_goal_error_m": 0.028023454748087113,
+    "peak_climb_m": 0.061958565203137916,
+    "localized_xy_rmse_in_motion_m": 0.06628089522122749,
+    "localized_xy_max_in_motion_m": 0.1875626195369136,
+    "footprint_guard_stops": 0,
+    "wave_peaks_crossed": 10,
+    "wave_height_range_m": 0.06125662125263018,
+    "distance_inside_wave_m": 2.453184313321736,
+    "spawn_xy": [
+      -9.5,
+      -6.5
+    ],
+    "yaw_rad": 0.0
+  },
+  "northeast": {
+    "target_xy": [
+      5.65,
+      6.5
+    ],
+    "distance_travelled_m": 3.8367854763099634,
+    "final_goal_error_m": 0.03988486721648543,
+    "peak_climb_m": 0.06379503443074769,
+    "localized_xy_rmse_in_motion_m": 0.06011879995895804,
+    "localized_xy_max_in_motion_m": 0.16307225281502635,
+    "footprint_guard_stops": 0,
+    "wave_peaks_crossed": 10,
+    "wave_height_range_m": 0.06313563545626605,
+    "distance_inside_wave_m": 2.4527323248373705,
+    "spawn_xy": [
+      9.5,
+      6.5
+    ],
+    "yaw_rad": 3.141592653589793
+  }
+}

@@ -1,0 +1,562 @@
+"""ROS interfaces for the WSL MuJoCo, PolarBear localization and Nav2/MPC loop."""
+import argparse
+import array
+import csv
+from collections import deque
+import math
+from pathlib import Path
+
+import numpy as np
+import rclpy
+from action_msgs.msg import GoalStatus
+from builtin_interfaces.msg import Time as TimeMsg
+from geometry_msgs.msg import (PointStamped, PoseStamped, PoseWithCovarianceStamped,
+                               TransformStamped, Twist)
+from livox_ros_driver2.msg import CustomMsg, CustomPoint
+from nav2_msgs.action import ComputePathToPose
+from nav_msgs.msg import OccupancyGrid, Odometry, Path as PathMsg
+from rclpy.action import ActionClient
+from rclpy.clock import Clock, ClockType
+from rclpy.node import Node
+from rclpy.qos import QoSDurabilityPolicy, QoSProfile
+from rclpy.time import Time
+from rosgraph_msgs.msg import Clock as ClockMsg
+from scipy.spatial import cKDTree
+from scipy.spatial.transform import Rotation
+from sensor_msgs.msg import Imu, JointState, PointCloud2
+from std_msgs.msg import String
+from tf2_ros import (Buffer, StaticTransformBroadcaster, TransformBroadcaster,
+                     TransformException, TransformListener)
+
+from .common import ASSETS, LIDAR, LIDAR_POS, LIDAR_ROT, ROBOT, planar, rigid
+from .gimbal import PIVOT, platform_in_base, wrap
+from .mpc import OmniMPC, Route
+from .passages import Crossing, split_route
+from .prior_alignment import PriorAlignment
+from .sim import DT, Sim
+from .terrain import Terrain
+
+STATIC = QoSProfile(depth=1, durability=QoSDurabilityPolicy.TRANSIENT_LOCAL)
+
+
+def stamp(ns):
+    return TimeMsg(sec=int(ns // 1_000_000_000), nanosec=int(ns % 1_000_000_000))
+
+
+def ns_of(t):
+    return t.sec*1_000_000_000 + t.nanosec
+
+
+def rotation(q):
+    return Rotation.from_quat([q.x, q.y, q.z, q.w]).as_matrix()
+
+
+def fill(q, xyz):
+    q.x, q.y, q.z = map(float, xyz)
+
+
+def fill_q(q, r):
+    q.x, q.y, q.z, q.w = Rotation.from_matrix(r).as_quat().tolist()
+
+
+def pose_msg(xyz, r, t):
+    p = PoseStamped()
+    p.header.frame_id, p.header.stamp = "map", t
+    fill(p.pose.position, xyz)
+    fill_q(p.pose.orientation, r)
+    return p
+
+
+def tf_msg(parent, child, matrix, t):
+    tf = TransformStamped()
+    tf.header.frame_id, tf.child_frame_id, tf.header.stamp = parent, child, t
+    fill(tf.transform.translation, matrix[:3, 3])
+    fill_q(tf.transform.rotation, matrix[:3, :3])
+    return tf
+
+
+def read_cloud_xyz(msg):
+    fields = {p.name: p.offset for p in msg.fields}
+    return np.column_stack([np.ndarray(
+        shape=(msg.height, msg.width), dtype=">f4" if msg.is_bigendian else "<f4",
+        buffer=msg.data, offset=fields[k], strides=(msg.row_step, msg.point_step)).ravel()
+        for k in ("x", "y", "z")])
+
+
+class Bridge(Node):
+    def __init__(self, args):
+        super().__init__("rm27_bridge")
+        self.map = Terrain()
+        self.sim = Sim(self.map, np.array(args.spawn), args.yaw)
+        self.mpc = OmniMPC(self.map)
+        self.command = np.zeros(3)
+        self.chassis_spin = args.chassis_spin
+        self.bump_at = args.gimbal_bump_at
+        self.legs = deque()
+        self.crossing = None
+        self.phase = None
+        self.pending = None
+        self.demo = np.array(args.demo) if args.demo else None
+        self.goal = None
+        self.route = None
+        self.waiting_path = False
+        self.generation = 0
+        self.retries = 0
+        self.mpc_fail = 0
+        self.odom = None
+        self.odom_prev = None
+        self.localized = False
+        self.qualified_after = 0
+        self.scan_xyz = None
+        self.scan_ns = 0
+        self.score = (math.inf, 0.)
+        self.status = None
+        self.estimate = None
+        raw = (ASSETS / "prior.pcd").read_bytes().split(b"DATA binary\n", 1)[1]
+        self.prior = cKDTree(np.frombuffer(raw, dtype="<f4").reshape(-1, 3))
+        self.alignment = PriorAlignment(self.prior)
+        self.align_ns = 0
+        self.clock_pub = self.create_publisher(ClockMsg, "/clock", 10)
+        self.lidar_pub = self.create_publisher(CustomMsg, "/livox/lidar", 10)
+        self.compensated_pub = self.create_publisher(CustomMsg, "/livox/lidar_compensated", 10)
+        self.joints_pub = self.create_publisher(JointState, "/joint_states", 5)
+        self.imu_pub = self.create_publisher(Imu, "/livox/imu", 50)
+        self.scan_pub = self.create_publisher(PointCloud2, "/registered_scan", 10)
+        self.cost_pub = self.create_publisher(OccupancyGrid, "/map", STATIC)
+        self.pose_pub = self.create_publisher(PoseStamped, "/base_pose", 10)
+        self.truth_pub = self.create_publisher(PoseStamped, "/sim/ground_truth", 10)
+        self.route_pub = self.create_publisher(PathMsg, "/global_path", STATIC)
+        self.pred_pub = self.create_publisher(PathMsg, "/mpc_prediction", 10)
+        self.twist_pub = self.create_publisher(Twist, "/cmd_vel", 10)
+        self.status_pub = self.create_publisher(String, "/navigation_status", STATIC)
+        self.seed_pub = self.create_publisher(PoseWithCovarianceStamped, "/relocalization_seed", 10)
+        self.create_subscription(Odometry, "/aft_mapped_to_init", self.on_odom, 15)
+        self.create_subscription(PointCloud2, "/cloud_registered", self.on_cloud, 10)
+        self.create_subscription(PoseStamped, "/goal_pose", self.on_goal_pose, 10)
+        self.create_subscription(PointStamped, "/clicked_point", self.on_goal_point, 10)
+        self.create_subscription(PoseWithCovarianceStamped, "/initialpose", self.on_seed, 10)
+        self.client = ActionClient(self, ComputePathToPose, "/compute_path_to_pose")
+        self.tf = Buffer()
+        self.tf_listener = TransformListener(self.tf, self)
+        self.tf_pub = TransformBroadcaster(self)
+        self.tf_static = StaticTransformBroadcaster(self)
+        self.tf_static.sendTransform([
+            tf_msg("large_yaw", LIDAR["frame"], rigid(LIDAR_ROT, LIDAR_POS-PIVOT), stamp(self.sim.ns)),
+            tf_msg("base_link", "imu", rigid(np.eye(3), LIDAR_POS), stamp(self.sim.ns)),
+        ])
+        self.publish_grid()
+        self.say("LOCALIZING")
+        self.file = None
+        if args.csv:
+            args.csv.parent.mkdir(parents=True, exist_ok=True)
+            self.file = args.csv.open("w", newline="", buffering=1)
+            self.record = csv.writer(self.file)
+            self.record.writerow(["time", "truth_x", "truth_y", "truth_z", "est_x", "est_y", "est_z",
+                                  "error_xy", "status", "scan_median", "scan_inliers", "guard_stops",
+                                  "chassis_yaw", "gimbal_yaw", "gimbal_rate", "roll", "tuck",
+                                  "interlock_holds", "passage"])
+        self.steady = Clock(clock_type=ClockType.STEADY_TIME)
+        self.create_timer(DT, self.tick, clock=self.steady)
+
+    def say(self, state):
+        if state != self.status:
+            self.status = state
+            self.status_pub.publish(String(data=state))
+            self.get_logger().info(state)
+
+    def publish_grid(self):
+        msg = OccupancyGrid()
+        msg.header.frame_id = "map"
+        msg.info.resolution = self.map.res
+        msg.info.width, msg.info.height = self.map.nx, self.map.ny
+        fill(msg.info.origin.position, [*self.map.origin, 0.])
+        msg.info.origin.orientation.w = 1.
+        msg.data = array.array("b", self.map.cost.ravel().tobytes())
+        self.cost_pub.publish(msg)
+
+    def publish_path(self, publisher, points):
+        p = PathMsg()
+        p.header.frame_id, p.header.stamp = "map", stamp(self.sim.ns)
+        p.poses = [pose_msg([*xy, .01], np.eye(3), p.header.stamp) for xy in points]
+        publisher.publish(p)
+
+    def on_odom(self, msg):
+        p = msg.pose.pose.position
+        matrix = rigid(rotation(msg.pose.pose.orientation), np.array([p.x, p.y, p.z]))
+        matrix = matrix @ rigid(np.eye(3), -LIDAR_POS)
+        new_stamp = ns_of(msg.header.stamp)
+        if self.odom is not None and new_stamp <= self.odom[0]:
+            return
+        self.odom_prev, self.odom = self.odom, (new_stamp, matrix)
+        self.tf_pub.sendTransform(tf_msg("odom", "base_link", matrix, msg.header.stamp))
+
+    def on_cloud(self, msg):
+        cloud = read_cloud_xyz(msg)
+        if not len(cloud):
+            return
+        cloud = cloud[np.isfinite(cloud).all(axis=1)]
+        self.scan_xyz = cloud[::max(1, len(cloud)//800)]
+        self.scan_ns = ns_of(msg.header.stamp)
+        # Point-LIO's camera_init is the project odom origin, before the map correction.
+        msg.header.frame_id = "odom"
+        self.scan_pub.publish(msg)
+
+    def on_seed(self, msg):
+        if self.crossing is not None:
+            self.get_logger().warning("Relocalization seed deferred: finish crossing first")
+            return
+        if msg.header.frame_id != "map" or self.odom is None:
+            self.get_logger().warning("2D Pose Estimate requires a map pose and active Point-LIO")
+            return
+        xy = [msg.pose.pose.position.x, msg.pose.pose.position.y]
+        if not self.map.passable(xy):
+            self.get_logger().warning("Choose a drivable initial pose")
+            return
+        self.clear_goal()
+        self.localized = False
+        self.estimate = None
+        self.qualified_after = self.sim.ns + 750_000_000
+        self.alignment.previous = None
+        self.align_ns = 0
+        msg.pose.pose.position.z = float(self.map.ground(xy)[0] + ROBOT["base_z_above_ground"])
+        self.seed_pub.publish(msg)
+        self.say("RELOCALIZING")
+
+    def on_goal_pose(self, msg):
+        self.set_goal(msg.header.frame_id, [msg.pose.position.x, msg.pose.position.y])
+
+    def on_goal_point(self, msg):
+        self.set_goal(msg.header.frame_id, [msg.point.x, msg.point.y])
+
+    def clear_goal(self):
+        self.generation += 1
+        self.goal = self.route = None
+        self.legs.clear()
+        self.pending = None
+        self.waiting_path = False
+        self.command[:] = 0.
+        self.mpc.reset()
+        self.publish_path(self.route_pub, [])
+        self.publish_path(self.pred_pub, [])
+
+    def set_goal(self, frame, xy):
+        xy = np.asarray(xy, dtype=float)
+        if frame != "map" or not np.all(np.isfinite(xy)):
+            return
+        if not self.map.navigable(xy) or self.map.in_low_lane(xy):
+            self.get_logger().warning(f"Blocked goal at {xy.round(2).tolist()}; choose an accessible cell")
+            if self.goal is None:
+                self.say("GOAL_BLOCKED")
+            return
+        if self.crossing is not None:
+            self.pending = xy
+            self.get_logger().info("New goal queued until the vehicle has cleared the passage")
+            return
+        self.clear_goal()
+        self.goal = xy
+        self.get_logger().info(f"Goal requested at {xy.round(3).tolist()}")
+        self.retries, self.mpc_fail = 0, 0
+        self.say("GOAL_QUEUED")
+        self.request_plan()
+
+    def request_plan(self):
+        if self.goal is None or not self.localized or self.estimate is None or self.waiting_path:
+            return
+        if not self.client.server_is_ready():
+            return
+        start = self.estimate[:2, 3]
+        if not self.map.navigable(start):
+            self.get_logger().warning("Estimated position is outside the navigable costmap")
+            self.clear_goal()
+            self.say("START_BLOCKED")
+            return
+        if self.map.component(start) != self.map.component(self.goal):
+            self.get_logger().warning("Start and goal are in disconnected traversable areas")
+            self.clear_goal()
+            self.say("GOAL_UNREACHABLE")
+            return
+        req = ComputePathToPose.Goal()
+        now = stamp(self.sim.ns)
+        req.start = pose_msg([*start, 0.], np.eye(3), now)
+        req.goal = pose_msg([*self.goal, 0.], np.eye(3), now)
+        req.planner_id, req.use_start = "GridBased", True
+        self.waiting_path = True
+        token = self.generation
+        self.client.send_goal_async(req).add_done_callback(lambda f: self.on_goal_handle(f, token))
+        self.say("PLANNING")
+
+    def on_goal_handle(self, future, token):
+        ack = future.result()
+        if token != self.generation:
+            if ack.accepted:
+                ack.cancel_goal_async()
+            return
+        if not ack.accepted:
+            self.plan_failed("Nav2 rejected the request")
+            return
+        ack.get_result_async().add_done_callback(lambda f: self.on_path(f, token))
+
+    def plan_failed(self, reason):
+        self.get_logger().warning(reason)
+        self.clear_goal()
+        self.say("NO_PATH")
+
+    def on_path(self, future, token):
+        if token != self.generation:
+            return
+        self.waiting_path = False
+        result = future.result()
+        if result.status != GoalStatus.STATUS_SUCCEEDED:
+            self.plan_failed(f"Nav2 planner status {result.status}")
+            return
+        points = [[p.pose.position.x, p.pose.position.y] for p in result.result.path.poses]
+        if not points or np.linalg.norm(np.asarray(points[-1])-self.goal) > .08:
+            self.plan_failed("Nav2 did not reach the requested goal")
+            return
+        try:
+            legs = split_route(np.vstack((self.estimate[:2, 3], points, self.goal)), self.map)
+            self.legs = deque(item if isinstance(item, Crossing) else Route(item, self.map) for item in legs)
+            self.route = self.legs.popleft()
+        except ValueError as e:
+            self.plan_failed(str(e))
+            return
+        self.publish_path(self.route_pub, points)
+        self.mpc.reset()
+        self.say("TRACKING_MPC")
+
+    def locate(self):
+        now = self.sim.ns
+        if self.odom is None or not 0 <= now - self.odom[0] < 450_000_000:
+            self.localized = False
+            return None
+        try:
+            msg = self.tf.lookup_transform("map", "gicp_candidate", Time())
+        except TransformException:
+            self.localized = False
+            return None
+        t = msg.transform.translation
+        proposal = rigid(rotation(msg.transform.rotation), [t.x, t.y, t.z])
+        if (now - ns_of(msg.header.stamp) > 450_000_000 or now < self.qualified_after
+                or self.scan_xyz is None or len(self.scan_xyz) < 35
+                or now - self.scan_ns > 450_000_000):
+            self.localized = False
+            return None
+        if self.scan_ns - self.align_ns >= 390_000_000:
+            fit = self.alignment.solve(self.scan_xyz, proposal)
+            d, _ = self.prior.query(self.scan_xyz @ fit[:3, :3].T + fit[:3, 3], k=1)
+            self.score = float(np.median(d)), float(np.mean(d < .22))
+            self.align_ns = self.scan_ns
+        self.localized = self.score[0] < .125 and self.score[1] >= .68
+        if not self.localized:
+            return None
+        world_odom = self.alignment.previous
+        self.tf_pub.sendTransform(tf_msg("map", "odom", world_odom, stamp(now)))
+        # Point-LIO publishes at scan completion; compensate one scan's latency in XY.
+        odom_ns, estimate = self.odom
+        estimate = estimate.copy()
+        if self.odom_prev is not None:
+            prev_ns, previous = self.odom_prev
+            elapsed = (odom_ns - prev_ns)*1e-9
+            if .04 < elapsed < .2:
+                horiz = (estimate[:2, 3] - previous[:2, 3])/elapsed
+                estimate[:2, 3] += np.clip(horiz, -1., 1.) * min(.11, (now - odom_ns)*1e-9)
+        return world_odom @ estimate
+
+    def track(self, xy, yaw, cruise=.70):
+        v, prediction = self.mpc.command(self.route, xy, cruise=cruise)
+        self.command[:2] = planar(-yaw)[:2, :2] @ v
+        self.publish_path(self.pred_pub, prediction if prediction is not None else [])
+        return prediction is not None
+
+    def update_passage(self, xy, yaw):
+        crossing = self.crossing
+        gate = crossing.passage
+        joints = self.sim.joints
+        (gimbal, gimbal_rate), (roll, roll_rate), (tuck, _) = joints
+        heading_error = wrap(crossing.heading-yaw)
+        self.command[:] = 0.
+        if self.phase in ("align", "fold"):
+            self.command[2] = np.clip(3.8*heading_error, -.85, .85)
+        if self.phase == "align":
+            self.say("PASSAGE_ALIGN")
+            if (abs(heading_error) < math.radians(2.) and abs(self.sim.v[2]) < .12
+                    and np.linalg.norm(self.sim.v[:2]) < .045
+                    and abs(wrap(gimbal)) < math.radians(2.) and abs(gimbal_rate) < .12):
+                self.phase = "fold"
+                self.sim.fold_gimbal = True
+        elif self.phase == "fold":
+            self.say("PASSAGE_FOLD")
+            if gate.ready(joints) and abs(heading_error) < math.radians(2.5) and abs(self.sim.v[2]) < .10:
+                self.route = Route(np.array([crossing.entry, crossing.exit]), self.map)
+                self.sim.active_passage = gate
+                self.phase = "cross"
+                self.mpc.reset()
+        elif self.phase == "cross":
+            if not gate.ready(joints):
+                self.say("PASSAGE_HOLD")
+                self.mpc.reset()
+                return
+            along, lateral = gate.coordinates(xy)
+            exit_along, _ = gate.coordinates(crossing.exit)
+            if ((exit_along-along)*crossing.direction < .065 and abs(lateral) < .10
+                    and np.linalg.norm(self.sim.v[:2]) < .21):
+                self.sim.active_passage = None
+                self.sim.fold_gimbal = False
+                self.phase = "unfold"
+                self.say("PASSAGE_RECOVER")
+                self.mpc.reset()
+            elif self.track(xy, yaw, cruise=.30):
+                self.say("PASSAGE_CROSS")
+            else:
+                self.say("PASSAGE_HOLD")
+        else:  # unfold clear of both walls before releasing the spin command
+            self.say("PASSAGE_RECOVER")
+            if abs(roll) < math.radians(3.) and abs(roll_rate) < .14 and abs(tuck) < math.radians(3.):
+                self.get_logger().info(f"Passage completed: {gate.name}")
+                self.sim.lock_gimbal = False
+                self.crossing = self.phase = None
+                self.route = self.legs.popleft()
+                if self.pending is not None:
+                    xy, self.pending = self.pending, None
+                    self.set_goal("map", xy)
+
+    def update_navigation(self):
+        was_localized = self.localized
+        self.estimate = self.locate()
+        now = stamp(self.sim.ns)
+        if self.estimate is None:
+            self.command[:] = 0.
+            self.mpc.reset()
+            if was_localized:
+                self.say("LOCALIZATION_LOST")
+        else:
+            e = self.estimate
+            xy = e[:2, 3]
+            yaw = math.atan2(e[1, 0], e[0, 0])
+            self.pose_pub.publish(pose_msg(e[:3, 3], e[:3, :3], now))
+            if not was_localized and self.goal is None:
+                self.say("LOCALIZED")
+            if self.crossing is not None:
+                self.update_passage(xy, yaw)
+            elif self.demo is not None and self.sim.tick > 540:
+                demo, self.demo = self.demo, None
+                self.set_goal("map", demo)
+            elif self.goal is not None and self.route is None:
+                self.command[:] = 0.
+                self.request_plan()
+            elif self.route is not None:
+                leg_target = self.route.points[-1]
+                has_crossing = bool(self.legs)
+                stopped = np.linalg.norm(self.sim.v[:2]) < (.12 if has_crossing else .24)
+                if np.linalg.norm(leg_target-xy) < (.075 if has_crossing else .12) and stopped:
+                    if has_crossing:
+                        self.crossing = self.legs.popleft()
+                        self.phase = "align"
+                        self.sim.lock_gimbal = True
+                        self.command[:] = 0.
+                        self.mpc.reset()
+                        self.get_logger().info(f"Preparing passage: {self.crossing.passage.name}")
+                        self.say("PASSAGE_ALIGN")
+                    else:
+                        self.get_logger().info(f"Goal reached at {xy.round(3).tolist()}")
+                        self.clear_goal()
+                        self.say("ARRIVED")
+                else:
+                    self.command[2] = self.chassis_spin
+                    if self.track(xy, yaw):
+                        self.mpc_fail = 0
+                        self.say("TRACKING_MPC")
+                    else:
+                        self.command[2] = 0.
+                        self.mpc_fail += 1
+                        self.say("MPC_HOLD")
+                        if self.mpc_fail >= 10:
+                            if self.retries < 2:
+                                self.route = None
+                                self.legs.clear()
+                                self.retries += 1
+                                self.mpc_fail = 0
+                                self.request_plan()
+                            else:
+                                self.clear_goal()
+                                self.say("MPC_NO_SAFE_TRAJECTORY")
+            elif self.goal is None:
+                self.command[:] = (0., 0., self.chassis_spin)
+        msg = Twist()
+        fill(msg.linear, [*self.command[:2], 0.])
+        msg.angular.z = float(self.command[2])
+        self.twist_pub.publish(msg)
+        if self.file:
+            p = self.sim.pose[:3, 3]
+            e = self.estimate[:3, 3] if self.estimate is not None else np.full(3, np.nan)
+            self.record.writerow([self.sim.ns*1e-9, *p, *e, np.linalg.norm(p[:2]-e[:2]), self.status,
+                                  *self.score, self.sim.stops, self.sim.yaw, *self.sim.joints[0],
+                                  self.sim.joints[1][0], self.sim.joints[2][0], self.sim.interlock_holds,
+                                  self.crossing.passage.name if self.crossing is not None else ""])
+
+    def tick(self):
+        elapsed = self.sim.tick*DT
+        self.sim.external_yaw_torque = (-2.0 if self.bump_at <= elapsed < self.bump_at+.12 else 0.)
+        accel, gyro, scan = self.sim.advance(self.command)
+        now = stamp(self.sim.ns)
+        if self.sim.tick % 4 == 0:
+            self.clock_pub.publish(ClockMsg(clock=now))
+        self.tf_pub.sendTransform(tf_msg("base_link", "large_yaw", platform_in_base(self.sim.joints[0][0]), now))
+        if self.sim.tick % 8 == 0:
+            self.truth_pub.publish(pose_msg(self.sim.data.mocap_pos[0], self.sim.rot, now))
+            joints = JointState()
+            joints.header.stamp = now
+            joints.name = ["large_yaw", "fold_roll", "small_yaw"]
+            pos, rates = zip(*self.sim.joints)
+            joints.position = list(pos)
+            joints.velocity = list(rates)
+            self.joints_pub.publish(joints)
+        imu = Imu()
+        imu.header.frame_id, imu.header.stamp = "imu", now
+        imu.orientation_covariance[0] = -1.
+        fill(imu.linear_acceleration, accel)
+        fill(imu.angular_velocity, gyro)
+        self.imu_pub.publish(imu)
+        if scan is not None and len(scan.xyz):
+            self.publish_lidar(self.compensated_pub, "imu", scan, scan.compensated_xyz)
+            if self.lidar_pub.get_subscription_count():
+                self.publish_lidar(self.lidar_pub, LIDAR["frame"], scan, scan.xyz)
+        if self.sim.tick % 20 == 0:
+            self.update_navigation()
+
+    @staticmethod
+    def publish_lidar(pub, frame, scan, xyz):
+        msg = CustomMsg()
+        msg.header.frame_id, msg.header.stamp = frame, stamp(scan.stamp_ns)
+        msg.timebase = scan.stamp_ns
+        msg.point_num = len(xyz)
+        msg.points = [CustomPoint(x=float(x), y=float(y), z=float(z), offset_time=int(t),
+                                  reflectivity=120, line=i % 4)
+                      for i, ((x, y, z), t) in enumerate(zip(xyz, scan.offsets_ns))]
+        pub.publish(msg)
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("--spawn", nargs=2, type=float, required=True)
+    p.add_argument("--yaw", type=float, default=0.)
+    p.add_argument("--chassis-spin", type=float, default=0.)
+    p.add_argument("--gimbal-bump-at", type=float, default=math.inf)
+    p.add_argument("--demo", nargs=2, type=float)
+    p.add_argument("--csv", type=Path)
+    args, ros_args = p.parse_known_args()
+    rclpy.init(args=ros_args)
+    bridge = Bridge(args)
+    try:
+        rclpy.spin(bridge)
+    except (KeyboardInterrupt, rclpy.executors.ExternalShutdownException):
+        pass
+    finally:
+        if bridge.file:
+            bridge.file.close()
+        bridge.destroy_node()
+        rclpy.try_shutdown()
+
+
+if __name__ == "__main__":
+    main()

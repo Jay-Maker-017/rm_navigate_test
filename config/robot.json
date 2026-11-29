@@ -1,0 +1,72 @@
+{
+  "footprint": [
+    0.45,
+    0.45
+  ],
+  "wheel_radius": 0.056,
+  "base_z_above_ground": 0.056,
+  "footprint_radius": 0.32,
+  "planning_radius": 0.4,
+  "max_slope_degrees": 23,
+  "max_step_m": 0.06,
+  "grid_resolution": 0.08,
+  "lidars": {
+    "left": {
+      "enabled": true,
+      "frame": "mid360_left",
+      "position": [
+        0.00489506146,
+        0.171710151,
+        0.1823674096
+      ],
+      "xyaxes": [
+        -0.00290323012,
+        -0.866020537,
+        0.5,
+        0.999994381,
+        -0.00335236138,
+        0.0
+      ]
+    },
+    "right": {
+      "enabled": false,
+      "frame": "mid360_right",
+      "position": [
+        0.0260208119,
+        -0.172813798,
+        0.1851397307
+      ],
+      "xyaxes": [
+        0.999994381,
+        -0.00335236138,
+        0.0,
+        0.00290323012,
+        0.866020537,
+        0.5
+      ]
+    }
+  },
+  "headroom_m": 0.34,
+  "wave_sections": [
+    {
+      "name": "southwest",
+      "bounds_xy": [
+        -8.83,
+        -7.54,
+        -6.3,
+        -5.34
+      ],
+      "max_step_m": 0.065
+    },
+    {
+      "name": "northeast",
+      "bounds_xy": [
+        6.3,
+        5.34,
+        8.83,
+        7.54
+      ],
+      "max_step_m": 0.065
+    }
+  ]
+}

@@ -1,0 +1,101 @@
+from pathlib import Path
+
+from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument, EmitEvent, ExecuteProcess, OpaqueFunction
+from launch.conditions import IfCondition
+from launch.events import Shutdown
+from launch.substitutions import LaunchConfiguration
+from launch_ros.actions import Node
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def setup(context):
+    val = lambda key: LaunchConfiguration(key).perform(context)
+    spawn = [float(x) for x in val("spawn").split(",")]
+    bias = [float(x) for x in val("seed_bias").split(",")]
+    yaw = float(val("yaw"))
+    if len(spawn) != 2 or len(bias) != 2:
+        raise ValueError("spawn and seed_bias must be comma-separated x,y values")
+    # Determine the IMU datum elevation from the map at the approximate spawn pose.
+    # Only the configured start and prior are used here; runtime truth never feeds localization.
+    import sys
+    sys.path.insert(0, str(ROOT))
+    from rm_nav.common import LIDAR_POS, ROBOT, planar
+    from rm_nav.terrain import Terrain
+    terrain = Terrain()
+    if not terrain.navigable(spawn) or terrain.in_low_lane(spawn):
+        raise ValueError(f"Spawn {spawn} must lie on an open drivable cell outside a low passage")
+    z = float(terrain.ground(spawn)[0] + ROBOT["base_z_above_ground"])
+    # Point-LIO's odom origin is the IMU, while spawn and seed_bias describe base_link.
+    offset = planar(yaw) @ LIDAR_POS
+    seed = [float(x) for x in offset + [spawn[0] + bias[0], spawn[1] + bias[1], z]]
+    seed += [0., 0., yaw]
+    cmd = [str(ROOT / ".venv/bin/python"), "-m", "rm_nav.bridge", "--spawn", *map(str, spawn),
+           "--yaw", str(yaw), "--chassis-spin", val("chassis_spin"),
+           "--gimbal-bump-at", val("gimbal_bump_at")]
+    if val("demo"):
+        cmd += ["--demo", *val("demo").split(",")]
+    if val("csv"):
+        cmd += ["--csv", val("csv")]
+    gui = [str(ROOT / ".venv/bin/python"), "-m", "rm_nav.gui"]
+    if val("capture"):
+        gui += ["--capture", val("capture")]
+    viewer = [str(ROOT / ".venv/bin/python"), "-m", "rm_nav.viewer3d"]
+    if val("capture3d"):
+        viewer += ["--capture", val("capture3d"), "--capture-state", val("capture3d_state")]
+    if all(IfCondition(LaunchConfiguration(name)).evaluate(context) for name in ("gui", "viewer")):
+        gui += ["--paired"]
+        viewer += ["--paired"]
+    gui += ["--ros-args", "-p", "use_sim_time:=true"]
+    return [
+        ExecuteProcess(cmd=cmd, cwd=str(ROOT), name="mujoco_rm27", output="screen",
+                       additional_env={"PYTHONUNBUFFERED": "1"},
+                       on_exit=[EmitEvent(event=Shutdown(reason="MuJoCo bridge closed"))]),
+        Node(package="point_lio", executable="pointlio_mapping", name="point_lio",
+             parameters=[str(ROOT / "config/point_lio.yaml")], output="screen"),
+        Node(package="small_gicp_relocalization", executable="small_gicp_relocalization_node",
+             name="small_gicp_relocalization",
+             parameters=[{"use_sim_time": True, "num_threads": 3, "num_neighbors": 18,
+                          "global_leaf_size": .075, "registered_leaf_size": .065,
+                          "max_dist_sq": .65, "map_frame": "map", "odom_frame": "gicp_candidate",
+                          # The PCD is already in map, so no upstream lidar-to-base PCD correction.
+                          "base_frame": "base_link", "lidar_frame": "base_link",
+                          "robot_base_frame": "base_link", "input_cloud_topic": "/registered_scan",
+                          "init_pose": seed, "prior_pcd_file": str(ROOT / "assets/prior.pcd")}],
+             remappings=[("initialpose", "/relocalization_seed")], output="screen"),
+        Node(package="nav2_planner", executable="planner_server", name="planner_server",
+             parameters=[str(ROOT / "config/nav2.yaml")], output="screen"),
+        Node(package="nav2_lifecycle_manager", executable="lifecycle_manager",
+             name="lifecycle_manager_navigation",
+             parameters=[{"use_sim_time": True, "autostart": True,
+                          "node_names": ["planner_server"], "bond_timeout": 0.0}], output="screen"),
+        ExecuteProcess(cmd=gui, cwd=str(ROOT), name="rm27_map_window",
+                       condition=IfCondition(LaunchConfiguration("gui")), output="screen",
+                       on_exit=[EmitEvent(event=Shutdown(reason="RM27 map window closed"))]),
+        ExecuteProcess(cmd=viewer, cwd=str(ROOT), name="rm27_mujoco_3d", output="screen",
+                       additional_env={"LP_NUM_THREADS": "4"},
+                       condition=IfCondition(LaunchConfiguration("viewer"))),
+        Node(package="rviz2", executable="rviz2", name="rviz2", output="screen",
+             arguments=["-d", str(ROOT / "config/rm27.rviz")], parameters=[{"use_sim_time": True}],
+             condition=IfCondition(LaunchConfiguration("rviz"))),
+    ]
+
+
+def generate_launch_description():
+    return LaunchDescription([
+        DeclareLaunchArgument("gui", default_value="true"),
+        DeclareLaunchArgument("viewer", default_value=LaunchConfiguration("gui")),
+        DeclareLaunchArgument("capture3d", default_value=""),
+        DeclareLaunchArgument("capture3d_state", default_value="TRACKING_MPC"),
+        DeclareLaunchArgument("rviz", default_value="false"),
+        DeclareLaunchArgument("capture", default_value=""),
+        DeclareLaunchArgument("spawn", default_value="-8.0,-2.0"),
+        DeclareLaunchArgument("yaw", default_value="0.0"),
+        DeclareLaunchArgument("seed_bias", default_value="0.30,-0.20"),
+        DeclareLaunchArgument("chassis_spin", default_value="0.0"),
+        DeclareLaunchArgument("gimbal_bump_at", default_value="inf"),
+        DeclareLaunchArgument("demo", default_value=""),
+        DeclareLaunchArgument("csv", default_value=""),
+        OpaqueFunction(function=setup),
+    ])

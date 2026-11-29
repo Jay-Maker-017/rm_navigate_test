@@ -1,0 +1,12 @@
+<mujoco model="RMUC2027 navigation with GuiBu">
+  <compiler angle="degree"/>
+  <option timestep=".005" gravity="0 0 0" integrator="implicitfast"/>
+  <include file="guibu_assets.xml"/>
+  <asset><mesh name="rm27" file="arena.obj" inertia="shell" maxhullvert="32"/></asset>
+  <worldbody>
+    <light pos="0 0 8" dir="0 0 -1" directional="true"/>
+    <light pos="0 -3 4" dir="0 1 -1" directional="true" diffuse=".28 .30 .34"/>
+    <geom name="arena" type="mesh" mesh="rm27" group="0" contype="0" conaffinity="0" rgba=".65 .70 .77 1"/>
+    <include file="guibu_body.xml"/>
+  </worldbody>
+</mujoco>

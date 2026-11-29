@@ -1,0 +1,81 @@
+Panels:
+  - Class: rviz_common/Displays
+    Name: Displays
+Visualization Manager:
+  Class: ""
+  Displays:
+    - Alpha: 1
+      Class: rviz_default_plugins/Map
+      Color Scheme: costmap
+      Draw Behind: true
+      Enabled: true
+      Name: RM27 terrain cost
+      Topic:
+        Durability Policy: Transient Local
+        Reliability Policy: Reliable
+        Value: /map
+      Value: true
+    - Class: rviz_default_plugins/Path
+      Color: 10; 210; 255
+      Enabled: true
+      Line Style: Billboards
+      Line Width: 0.055
+      Name: Nav2 global path
+      Topic:
+        Durability Policy: Transient Local
+        Reliability Policy: Reliable
+        Value: /global_path
+      Value: true
+    - Class: rviz_default_plugins/Path
+      Color: 85; 250; 105
+      Enabled: true
+      Line Style: Billboards
+      Line Width: 0.075
+      Name: MPC prediction
+      Topic:
+        Reliability Policy: Reliable
+        Value: /mpc_prediction
+      Value: true
+    - Class: rviz_default_plugins/Pose
+      Color: 255; 200; 45
+      Enabled: true
+      Head Length: 0.20
+      Head Radius: 0.12
+      Name: Point-LIO + GICP position
+      Shaft Length: 0.32
+      Shaft Radius: 0.07
+      Shape: Arrow
+      Topic:
+        Reliability Policy: Reliable
+        Value: /base_pose
+      Value: true
+  Enabled: true
+  Global Options:
+    Background Color: 26; 34; 48
+    Fixed Frame: map
+    Frame Rate: 30
+  Name: root
+  Tools:
+    - Class: rviz_default_plugins/Interact
+    - Class: rviz_default_plugins/MoveCamera
+    - Class: rviz_default_plugins/PublishPoint
+      Single click: true
+      Topic: /clicked_point
+    - Class: rviz_default_plugins/SetGoal
+      Topic: /goal_pose
+    - Class: rviz_default_plugins/SetInitialPose
+      Topic: /initialpose
+  Value: true
+  Views:
+    Current:
+      Angle: 0
+      Class: rviz_default_plugins/TopDownOrtho
+      Name: Current View
+      Scale: 30
+      Target Frame: map
+      X: 0
+      Y: 0
+    Saved: ~
+Window Geometry:
+  Height: 775
+  Width: 1230
