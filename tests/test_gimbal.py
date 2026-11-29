@@ -7,7 +7,7 @@ from scipy.spatial.transform import Rotation
 from rm_nav.common import ASSETS
 from rm_nav.gimbal import (FOLDED_ANGLE, GROUND_SPIN_RATE, TUCK_YAW, ground_heading,
                            joint_speed_for_ground_spin, lidar_to_imu, wrap)
-from rm_nav.passages import MAX_GIMBAL_ERROR, MIN_WALL_MARGIN, PASSAGES, PROFILE, split_route
+from rm_nav.passages import Crossing, MAX_GIMBAL_ERROR, MIN_WALL_MARGIN, PASSAGES, PROFILE, split_route
 from rm_nav.terrain import Terrain
 
 
@@ -85,6 +85,16 @@ class GimbalTests(unittest.TestCase):
                 for side in (-.09, .09):
                     self.assertLess(gate.wall_margin(gate.point(.35, side),
                                                     gate.heading(1), bounds), MIN_WALL_MARGIN)
+
+    def test_square_chassis_uses_the_closest_aligned_side(self):
+        gate = PASSAGES[2]
+        crossing = Crossing(gate, -1)
+        for quarter in range(4):
+            desired = crossing.heading + quarter*np.pi/2
+            selected = crossing.nearest_heading(desired+.19)
+            self.assertAlmostEqual(wrap(selected-desired), 0.)
+            self.assertAlmostEqual(gate.yaw_error(selected), 0.)
+            self.assertAlmostEqual(gate.footprint_halfspan(selected), gate.footprint_halfspan(crossing.heading))
 
 
 if __name__ == "__main__":

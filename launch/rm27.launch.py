@@ -23,38 +23,58 @@ def setup(context):
     import sys
     sys.path.insert(0, str(ROOT))
     from rm_nav.common import LIDAR_POS, ROBOT, planar
+    from rm_nav.scene import prior_for_scene
     from rm_nav.terrain import Terrain
+    demo_mode = IfCondition(LaunchConfiguration("relocalize_demo")).evaluate(context)
+    centered_imu = demo_mode or IfCondition(LaunchConfiguration("centered_imu")).evaluate(context)
+    markers = demo_mode and IfCondition(LaunchConfiguration("relocalize_markers")).evaluate(context)
+    prior = prior_for_scene(markers)
     terrain = Terrain()
     if not terrain.navigable(spawn) or terrain.in_low_lane(spawn):
         raise ValueError(f"Spawn {spawn} must lie on an open drivable cell outside a low passage")
     z = float(terrain.ground(spawn)[0] + ROBOT["base_z_above_ground"])
     # Point-LIO's odom origin is the IMU, while spawn and seed_bias describe base_link.
-    offset = planar(yaw) @ LIDAR_POS
-    seed = [float(x) for x in offset + [spawn[0] + bias[0], spawn[1] + bias[1], z]]
+    offset = (0., 0., 0.) if centered_imu else planar(yaw) @ LIDAR_POS
+    seed = [float(x+a) for x, a in zip((spawn[0]+bias[0], spawn[1]+bias[1], z), offset)]
     seed += [0., 0., yaw]
     cmd = [str(ROOT / ".venv/bin/python"), "-m", "rm_nav.bridge", "--spawn", *map(str, spawn),
            "--yaw", str(yaw), "--chassis-spin", val("chassis_spin"), "--gimbal-spin", val("gimbal_spin"),
-           "--gimbal-bump-at", val("gimbal_bump_at")]
+           "--gimbal-bump-at", val("gimbal_bump_at"), "--prior", str(prior)]
     if val("demo"):
         cmd += ["--demo", *val("demo").split(",")]
     if val("csv"):
         cmd += ["--csv", val("csv")]
+    if centered_imu:
+        cmd += ["--centered-imu"]
     gui = [str(ROOT / ".venv/bin/python"), "-m", "rm_nav.gui"]
+    if demo_mode:
+        cmd += ["--relocalize-demo", "--recovery-start", *map(str, seed[:2])]
+        gui += ["--relocalize-demo"]
     if val("capture"):
         gui += ["--capture", val("capture")]
     viewer = [str(ROOT / ".venv/bin/python"), "-m", "rm_nav.viewer3d"]
+    if markers:
+        cmd += ["--recovery-markers"]
+        viewer += ["--recovery-markers"]
     if val("capture3d"):
         viewer += ["--capture", val("capture3d"), "--capture-state", val("capture3d_state")]
+    cloud = [str(ROOT / ".venv/bin/python"), "-m", "rm_nav.cloud_view", "--prior", str(prior)]
     if all(IfCondition(LaunchConfiguration(name)).evaluate(context) for name in ("gui", "viewer")):
-        gui += ["--paired"]
-        viewer += ["--paired"]
+        if IfCondition(LaunchConfiguration("cloud")).evaluate(context):
+            gui += ["--stacked"]
+            viewer += ["--stacked"]
+            cloud += ["--stacked"]
+        else:
+            gui += ["--paired"]
+            viewer += ["--paired"]
     gui += ["--ros-args", "-p", "use_sim_time:=true"]
     return [
         ExecuteProcess(cmd=cmd, cwd=str(ROOT), name="mujoco_rm27", output="screen",
                        additional_env={"PYTHONUNBUFFERED": "1"},
                        on_exit=[EmitEvent(event=Shutdown(reason="MuJoCo bridge closed"))]),
         Node(package="point_lio", executable="pointlio_mapping", name="point_lio",
-             parameters=[str(ROOT / "config/point_lio.yaml")], output="screen"),
+             parameters=[str(ROOT / "config/point_lio.yaml")], output="screen",
+             condition=IfCondition("false" if demo_mode else "true")),
         Node(package="small_gicp_relocalization", executable="small_gicp_relocalization_node",
              name="small_gicp_relocalization",
              parameters=[{"use_sim_time": True, "num_threads": 3, "num_neighbors": 18,
@@ -63,7 +83,7 @@ def setup(context):
                           # The PCD is already in map, so no upstream lidar-to-base PCD correction.
                           "base_frame": "base_link", "lidar_frame": "base_link",
                           "robot_base_frame": "base_link", "input_cloud_topic": "/registered_scan",
-                          "init_pose": seed, "prior_pcd_file": str(ROOT / "assets/prior.pcd")}],
+                          "init_pose": seed, "prior_pcd_file": str(prior)}],
              remappings=[("initialpose", "/relocalization_seed")], output="screen"),
         Node(package="nav2_planner", executable="planner_server", name="planner_server",
              parameters=[str(ROOT / "config/nav2.yaml")], output="screen"),
@@ -77,6 +97,9 @@ def setup(context):
         ExecuteProcess(cmd=viewer, cwd=str(ROOT), name="rm27_mujoco_3d", output="screen",
                        additional_env={"LP_NUM_THREADS": "4"},
                        condition=IfCondition(LaunchConfiguration("viewer"))),
+        ExecuteProcess(cmd=cloud,
+                       cwd=str(ROOT), name="rm27_point_cloud", output="screen",
+                       condition=IfCondition(LaunchConfiguration("cloud"))),
         Node(package="rviz2", executable="rviz2", name="rviz2", output="screen",
              arguments=["-d", str(ROOT / "config/rm27.rviz")], parameters=[{"use_sim_time": True}],
              condition=IfCondition(LaunchConfiguration("rviz"))),
@@ -87,6 +110,13 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument("gui", default_value="true"),
         DeclareLaunchArgument("viewer", default_value=LaunchConfiguration("gui")),
+        DeclareLaunchArgument("cloud", default_value=LaunchConfiguration("gui")),
+        DeclareLaunchArgument("centered_imu", default_value="true",
+                              description="Use the virtual IMU at the chassis rotation center"),
+        DeclareLaunchArgument("relocalize_demo", default_value="false",
+                              description="Enable drag-to-teleport and blind global relocalization"),
+        DeclareLaunchArgument("relocalize_markers", default_value="true",
+                              description="Add optional asymmetric landmarks only to the recovery demo"),
         DeclareLaunchArgument("capture3d", default_value=""),
         DeclareLaunchArgument("capture3d_state", default_value="TRACKING_MPC"),
         DeclareLaunchArgument("rviz", default_value="false"),

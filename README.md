@@ -1,4 +1,4 @@
-# RM27 单雷达导航仿真（WSL / MuJoCo）
+# RM27 导航仿真（WSL / MuJoCo）
 
 打开 WSL 终端，运行：
 
@@ -6,9 +6,11 @@
 cd ~/rm_navigate_test && ./scripts/run.sh
 ```
 
-默认同时打开二维导航和 MuJoCo 三维窗口。等二维窗口右下角显示 `LOCALIZED`，在蓝色区域**单击**一个点即可导航。黄箭头是 Point-LIO + 先验重定位给出的实时位姿，青线是 Nav2 全局路径，绿线是 MPC 预测，橙圈是目标。到点显示 `ARRIVED`。浅蓝边缘代价较高，灰色不可通行；隔开的蓝色区域需要从对应区域起车。按住 Shift 单击可在附近重新给定位置，保持上次估计的朝向。关闭二维窗口，或在启动终端按 Ctrl+C 结束。
+默认打开三个窗口：二维导航、MuJoCo 三维仿真和三维点云。等二维窗口右下角显示 `LOCALIZED`，在蓝色区域**单击**一个点即可导航。黄箭头是 Point-LIO + 先验重定位给出的实时位姿，青线是 Nav2 全局路径，绿线是 MPC 预测，橙圈是目标。到点显示 `ARRIVED`。浅蓝边缘代价较高，灰色不可通行；隔开的蓝色区域需要从对应区域起车。按住 Shift 单击可在附近重新给定位置，保持上次估计的朝向。关闭二维窗口，或在启动终端按 Ctrl+C 结束。
 
-三维窗口使用与仿真相同的 RM27 网格和车辆模型，读取同一台仿真车的实时三维姿态。默认 `Follow` 跟车；点 `Arena` 切换全场，拖动旋转视角，滚轮缩放。青线显示 Nav2 路径，橙色短桩标记目标；底部显示车体高度、俯仰、云台关节角，以及底盘和云台各自的对地转速。二维位置仍来自 Point-LIO 和重定位。只开二维可用 `./scripts/run.sh viewer:=false`；无界面可用 `gui:=false`。
+MuJoCo 窗口读取同一台仿真车的实时三维姿态。默认 `Follow` 跟车；点 `Arena` 切换全场，拖动旋转视角，滚轮缩放。青线显示 Nav2 路径，橙色短桩标记目标；底部显示车体高度、俯仰、云台关节角，以及底盘和云台各自的对地转速。只关点云用 `cloud:=false`，只开二维用 `viewer:=false cloud:=false`，无界面用 `gui:=false`。
+
+点云窗口中，灰蓝是 CAD 先验，青色和橙色是左右雷达的场地回波（用仿真坐标绘制，便于比较），粉色和紫色是左右雷达被车体截住的位置，绿色是按**估计位姿**投到先验上的 Point-LIO 点云。各层可独立隐藏；选 `Body detail` 可近看自遮挡和方形底盘轮廓，`Follow robot` 跟车，`Field` 看全场。导航仍只用左雷达。
 
 窗口通过 WSLg 显示。本机的 ROS 节点、MuJoCo 和界面都在 WSL 中运行，不需要启动 Windows 仿真器、TCP 转发或 X Server。可另外启动 RViz（本机 Mesa/llvmpipe 可能报代价地图着色器错误）：
 
@@ -36,17 +38,29 @@ cd ~/rm_navigate_test && ./scripts/run.sh
 
 启动时的先验位姿默认故意偏置 `seed_bias:=0.30,-0.20`，可以改成相对于起点的其他已知小偏差。
 
+## 拖拽瞬移与盲重定位
+
+```bash
+cd ~/rm_navigate_test && ./scripts/run.sh relocalize_demo:=true
+```
+
+在二维窗口确认 `Teleport test` 已选中，从一块远离狗洞梁的蓝色区域按住左键，拖出车头方向，再松开。车从箭头起点和方向继续自转，粉色箭头标记瞬移时的真值，直到 `LOCALIZED` 后黄箭头才重新显示估计。再点一下 `Teleport test` 可切回常规的点击导航。
+
+每次跳转清掉旧轨迹和点云、重启 Point-LIO。底盘暂停平移，保持与云台反向自转；演示把虚拟 IMU 放在底盘旋转中心，用陀螺仪拼起瞬移后新扫的左雷达点云，向全场先验搜索，再将通过复核的匹配交回 Point-LIO 和 small_gicp。定位器不读取拖拽指定的坐标或方向。
+
+演示默认加一组橙色虚拟定位板，MuJoCo、雷达射线和演示先验都使用同一套几何，原场地和代价地图不变。想测试不加标志的原版 RM27，追加 `relocalize_markers:=false`；当两侧近似对称、测不到足够区分特征时，定位会留在 `RELOCALIZING GLOBAL` 继续收集扫描。可以另选一个位置再试。
+
 ## 云台自转与六个狗洞
 
 正常行驶和等待时，底盘对地以 **+4 rad/s** 自转，云台对地反向以 **−π rad/s** 自转。在平地上，大 yaw 关节相对底盘约为 **−7.14 rad/s**。可用 `chassis_spin` 和 `gimbal_spin` 分别覆盖对地角速度，单位均为 rad/s。二维地图的紫线标出限高梁，点击洞另一侧的可通行区域即可交给 Nav2 规划。
 
-下面的命令打开两个窗口，演示北侧远高地隧道，并在过洞途中给云台施加一次仿真扭矩：
+下面的命令演示北侧远高地隧道，并在过洞途中给云台施加一次仿真扭矩：
 
 ```bash
 cd ~/rm_navigate_test && ./scripts/run.sh spawn:=-2.45,6.92 yaw:=0.15 demo:=2.35,6.92 gimbal_bump_at:=passage
 ```
 
-横向四洞在原来的引道入口停车对齐底盘。底盘保持航向沿中线前进，云台继续对地自转，直到离梁中心约 **0.67 m** 的停靠点才回正并折叠。车尾越过保护线就边走边展开；云台展开后恢复自转，底盘保持对齐驶完原出口引道后再恢复自转。
+横向四洞在原来的引道入口停车对齐底盘。方形底盘选四个平行朝向中转角最短的一个，沿中线穿过，可以正向、倒向或侧向平移。云台继续对地自转，直到离梁中心约 **0.67 m** 的停靠点才转回车体正前方并折叠。底盘最后一条边越过保护线就边走边展开；云台展开后恢复自转，底盘保持对齐驶完原出口引道后再恢复自转。
 
 竖向两洞仍在靠近梁的位置对齐。场地网格测得洞口内侧墙相距约 **0.80 m**，中线是 **x = ±4.686 m**，比原路线向场地内侧偏移约 16.4 cm。地图、规划和仿真共用修正后的中线；仿真用网格测得的墙面检查车体足迹。
 
@@ -56,7 +70,7 @@ cd ~/rm_navigate_test && ./scripts/run.sh spawn:=-2.45,6.92 yaw:=0.15 demo:=2.35
 
 - **场地**：使用本机已有的 `GROUND_RM27.glb`。它的 Open CASCADE 装配名 `00_RMUC20270001_ASM` 与用户提供的 `RMUC2027_V1.0.0.stp` 一致，尺寸为 28 × 16 m；文件指纹见 [assets/SOURCES.md](assets/SOURCES.md)。项目已经复制一份到 WSL。本地构建从该网格生成 MuJoCo 场地、8 cm 栅格、约 49 万点的二进制先验 PCD。glTF 的 `(x,y,z)` 转为 `(x,-z,y)`，场地、代价地图和先验点云共用这个坐标。测试使用的是该 RM27 场地。
 - **底盘与云台**：保留全向运动学底盘，车身贴合地形高度和坡向。三维视图使用龟步 SolidWorks 总装的现有 CAD 导出，车架、舵轮、全向轮、云台、折叠臂和雷达随对应关节显示。仿真中的 yaw 和折叠关节有惯量、限幅和反馈；底盘和洞口采用几何联锁，不做整车接触动力学。
-- **雷达**：只启用左 MID-360。雷达随大 yaw 转动，固定外参在 `config/robot.json`；按每批点的实测关节角把扫描变换到固定于底盘的虚拟 IMU 坐标，包含旋转和偏心位移。Point-LIO 继续用 200 Hz IMU 和带逐点时间的 10 Hz 扫描做整车运动补偿与里程计。原始扫描仍可输出。实车若只使用雷达内置的随动 IMU，不能直接复用此虚拟 IMU 配置。
+- **雷达**：左右 MID-360 均按 CAD 位姿计算射线，参考 `rm_TMNT_sim`，让回波随云台、机械臂和相机遮挡变化。左侧独立给 Point-LIO，右侧在订阅点云显示时计算。两侧都使用当前关节姿态和实际网格，保持底盘原方形碰撞足迹。固定外参在 `config/robot.json`；左扫描按每批点的关节角变换到固定于底盘的虚拟 IMU 坐标。虚拟 IMU 默认位于自转中心，减少高速自转时偏心加速度对定位的影响。Point-LIO 用 200 Hz IMU 和带逐点时间的 10 Hz 扫描做运动补偿与里程计。
 - **定位**：使用北极熊 [pb2025_sentry_nav](https://github.com/SMBU-PolarBear-Robotics-Team/pb2025_sentry_nav) 固定提交中的原版 `point_lio` 和 `small_gicp_relocalization`。Point-LIO 输出 `odom → base_link` 所用的里程计及已配准扫描；small_gicp 提供对齐先验 PCD 的候选变换，桥接用近期注册扫描在重力对齐的坐标系内复核平移和偏航候选，再发布 `map → odom`。定位数据过期或对齐质量不足时停驶。仿真真值用于三维显示、几何联锁和评估，导航使用 `/base_pose`。
 - **规划**：全局使用 ROS 2 Nav2 的 NavFn A*，局部使用 OSQP 求解 1.4 秒滚动预测，约束速度、加速度和足迹净空。平移速度按场地坐标规划，结合底盘实测转速及时更新车体坐标中的指令，使底盘能边自转边沿原路线行驶。局部轨迹不安全时会停车并尝试重规划。
 - **通行性**：沿垂直射线寻找有净空的支撑面，根据相邻格高差、坡度、缺失支撑和底盘膨胀生成代价。一般路面最大坡度 23°、最大格间高差 6 cm、垂直净空 34 cm、规划膨胀半径 40 cm。在左下及右上两段已知波浪路的范围内，格间高差上限为 6.5 cm；侧墙、落差、坡度和足迹净空仍照常检查。两段波浪路把场地主要分区连通。阈值和区域在 `config/robot.json` 中；坡度、高差和足迹配置会在启动时重新分类，修改净空或网格分辨率需重新生成场地资产。栅格是单层 2.5D，六个经官方图纸和网格复核的狗洞显式选择梁下地面；不在清单中的重叠地形仍按原净空规则选一层。狗洞的中心、轴线、引道和梁深在 `config/passages.json`，停靠与展开位置根据梁边和底盘尺寸计算。
@@ -72,6 +86,9 @@ cd ~/rm_navigate_test && ./scripts/run.sh spawn:=-2.45,6.92 yaw:=0.15 demo:=2.35
 | `/global_path`、`/mpc_prediction` | Nav2 和 MPC 路径 |
 | `/livox/lidar` | 左 MID-360 原始扫描 |
 | `/livox/lidar_compensated`、`/livox/imu` | Point-LIO 的雷达与固定 IMU 输入 |
+| `/sim/lidar_visibility` | 左右场地回波及车体挡住的射线端点，字段 `kind` 为 0、1、2、3 |
+| `/localized_scan` | 用估计的地图变换投影后的扫描 |
+| `/sim/teleport`、`/sim/last_teleport` | 演示的瞬移输入与测试真值记录 |
 | `/joint_states` | 实测大 yaw、折叠 Roll 和小 yaw 的角度及速度 |
 | `/cmd_vel`、`/navigation_status` | 底盘控制及状态 |
 | `/sim/ground_truth` | 仿真真值，供三维窗口和验收使用 |
@@ -110,6 +127,8 @@ python3 -m venv --system-site-packages .venv
 .venv/bin/python -m unittest discover -s tests
 .venv/bin/python scripts/verify.py
 .venv/bin/python scripts/verify_passages.py
+source /opt/ros/humble/setup.bash && source install/setup.bash
+.venv/bin/python scripts/verify_relocalization.py
 ```
 
 验证脚本在隔离的 ROS 域中分别跑上坡、绕行和两段波浪路，要求到点、无足迹越界，并检查实际轨迹的起伏和定位误差。日志与轨迹时间序列在 `artifacts/runs/`，摘要在 [verification.json](artifacts/verification.json)。实测记录：[代价地图和轨迹](artifacts/rm27_terrain_preview.png) · [左下三维](artifacts/rm27_wave_mujoco.png) · [右上二维](artifacts/rm27_wave_northeast_navigation.png) · [右上三维](artifacts/rm27_wave_northeast_mujoco.png)。

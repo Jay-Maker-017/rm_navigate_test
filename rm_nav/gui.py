@@ -9,7 +9,7 @@ from geometry_msgs.msg import PointStamped, PoseStamped, PoseWithCovarianceStamp
 from nav_msgs.msg import OccupancyGrid, Path as PathMsg
 from PyQt5.QtCore import QPointF, QRectF, Qt, QTimer
 from PyQt5.QtGui import QColor, QImage, QPainter, QPen, QPolygonF
-from PyQt5.QtWidgets import QApplication, QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PyQt5.QtWidgets import QApplication, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import QoSDurabilityPolicy, QoSProfile
@@ -22,9 +22,13 @@ LATCH = QoSProfile(depth=1, durability=QoSDurabilityPolicy.TRANSIENT_LOCAL)
 
 
 class MapView(QWidget):
-    def __init__(self, send_xy):
+    def __init__(self, send_xy, send_jump):
         super().__init__()
         self.send_xy = send_xy
+        self.send_jump = send_jump
+        self.teleport_mode = False
+        self.drag = None
+        self.jump = None
         self.image = None
         self.grid = None
         self.chart = QRectF()
@@ -54,16 +58,51 @@ class MapView(QWidget):
         return QPointF(self.chart.left() + (x-origin.x)*self.scale,
                        self.chart.bottom() - (y-origin.y)*self.scale)
 
+    def from_canvas(self, point):
+        origin = self.grid.origin.position
+        return (origin.x + (point.x()-self.chart.left())/self.scale,
+                origin.y + (self.chart.bottom()-point.y())/self.scale)
+
     def mousePressEvent(self, event):
         if self.grid is None or not self.chart.contains(QPointF(event.pos())):
             return
-        origin = self.grid.origin.position
-        x = origin.x + (event.x() - self.chart.left())/self.scale
-        y = origin.y + (self.chart.bottom() - event.y())/self.scale
         if event.button() == Qt.LeftButton:
+            if self.teleport_mode:
+                self.drag = (event.localPos(), event.localPos())
+                self.update()
+                return
+            x, y = self.from_canvas(event.localPos())
             self.goal = (x, y)
             self.send_xy(x, y, bool(event.modifiers() & Qt.ShiftModifier))
             self.update()
+
+    def mouseMoveEvent(self, event):
+        if self.drag is not None:
+            self.drag = (self.drag[0], event.localPos())
+            self.update()
+
+    def mouseReleaseEvent(self, event):
+        if self.drag is None or event.button() != Qt.LeftButton:
+            return
+        start = self.drag[0]
+        delta = event.localPos()-start
+        self.drag = None
+        if math.hypot(delta.x(), delta.y()) >= 6:
+            self.send_jump(*self.from_canvas(start), math.atan2(-delta.y(), delta.x()))
+        self.update()
+
+    @staticmethod
+    def arrow(p, start, end, color):
+        ray = end-start
+        norm = math.hypot(ray.x(), ray.y())
+        if norm < 3.:
+            return
+        axis = ray/norm
+        perp = QPointF(-axis.y(), axis.x())
+        p.setPen(QPen(QColor(color), 2.2))
+        p.drawLine(start, end)
+        p.drawLine(end, end-axis*8+perp*4)
+        p.drawLine(end, end-axis*8-perp*4)
 
     def draw_polyline(self, qp, sequence, color, width):
         if len(sequence) >= 2:
@@ -98,6 +137,11 @@ class MapView(QWidget):
             self.draw_polyline(p, gate.point([-gate.roof_half_depth, gate.roof_half_depth]), "#d4a9ff", 4.)
         self.draw_polyline(p, self.plan, "#59defb", 3.0)
         self.draw_polyline(p, self.prediction, "#9aff8f", 4.0)
+        if self.drag is not None:
+            self.arrow(p, *self.drag, "#ff90b0")
+        if self.jump is not None:
+            x, y, yaw = self.jump
+            self.arrow(p, self.to_canvas(x, y), self.to_canvas(x+.6*math.cos(yaw), y+.6*math.sin(yaw)), "#ff90b0")
         if self.goal is not None:
             c = self.to_canvas(*self.goal)
             p.setPen(QPen(QColor("#ffb984"), 2.2))
@@ -119,6 +163,7 @@ class MapNode(Node):
     def __init__(self, window):
         super().__init__("rm27_map_window")
         self.window = window
+        self.jump_ns = 0
         self.create_subscription(OccupancyGrid, "/map", window.map.receive_map, LATCH)
         self.create_subscription(PathMsg, "/global_path", lambda m: self.path(m, False), LATCH)
         self.create_subscription(PathMsg, "/mpc_prediction", lambda m: self.path(m, True), 5)
@@ -127,6 +172,9 @@ class MapNode(Node):
         self.goals = self.create_publisher(PointStamped, "/clicked_point", 5)
         self.seeds = self.create_publisher(PoseWithCovarianceStamped, "/initialpose", 5)
         self.last_pose = None
+        if window.demo:
+            self.jump = self.create_publisher(PoseStamped, "/sim/teleport", 5)
+            self.create_subscription(PoseStamped, "/sim/last_teleport", self.on_jump, LATCH)
 
     def path(self, msg, local):
         xy = [(p.pose.position.x, p.pose.position.y) for p in msg.poses]
@@ -137,11 +185,34 @@ class MapNode(Node):
         self.window.map.update()
 
     def pose(self, msg):
+        if msg.header.stamp.sec*1_000_000_000+msg.header.stamp.nanosec < self.jump_ns:
+            return
         self.last_pose = msg
         t, q = msg.pose.position, msg.pose.orientation
         angle = math.atan2(2.*(q.w*q.z+q.x*q.y), 1.-2.*(q.y*q.y+q.z*q.z))
         self.window.map.robot = (t.x, t.y, angle)
         self.window.pose_label.setText(f"MAP POSE  {t.x:+.2f} m, {t.y:+.2f} m   {math.degrees(angle):+.0f}°")
+        self.window.map.update()
+
+    def teleport(self, x, y, yaw):
+        msg = PoseStamped()
+        msg.header.frame_id = "map"
+        msg.header.stamp = self.get_clock().now().to_msg()
+        msg.pose.position.x, msg.pose.position.y = x, y
+        msg.pose.orientation.z, msg.pose.orientation.w = math.sin(yaw/2.), math.cos(yaw/2.)
+        self.jump.publish(msg)
+
+    def on_jump(self, msg):
+        t, q = msg.pose.position, msg.pose.orientation
+        if q.x == q.y == q.z == q.w == 0.:
+            self.window.hint.setText("Choose a blue cell outside the low passages, then drag an arrow")
+            return
+        angle = math.atan2(2.*(q.w*q.z+q.x*q.y), 1.-2.*(q.y*q.y+q.z*q.z))
+        self.jump_ns = msg.header.stamp.sec*1_000_000_000+msg.header.stamp.nanosec
+        self.window.map.jump = t.x, t.y, angle
+        self.window.map.goal = None
+        self.window.map.robot = None
+        self.window.pose_label.setText("MAP POSE  —")
         self.window.map.update()
 
     def click(self, x, y, seed):
@@ -162,13 +233,14 @@ class MapNode(Node):
 
 
 class Window(QWidget):
-    def __init__(self, capture=None, paired=False):
+    def __init__(self, capture=None, paired=False, demo=False, stacked=False):
         super().__init__()
         self.capture = capture
+        self.demo = demo
         self.setWindowTitle("RM27 Navigation")
         self.resize(1200, 770)
-        if paired:
-            place_paired(self)
+        if paired or stacked:
+            place_paired(self, stacked=stacked)
         self.setStyleSheet("QWidget {background:#172332;color:#edf4fa;font-size:14px;} ")
         root = QVBoxLayout(self)
         root.setContentsMargins(19, 15, 19, 14)
@@ -181,7 +253,12 @@ class Window(QWidget):
         self.pose_label = QLabel("MAP POSE  —")
         top.addWidget(self.pose_label)
         root.addLayout(top)
-        self.map = MapView(self.click)
+        self.map = MapView(self.click, self.teleport)
+        if demo:
+            button = QPushButton("Teleport test")
+            button.setCheckable(True)
+            top.addWidget(button)
+            button.toggled.connect(self.toggle_teleport)
         root.addWidget(self.map, 1)
         middle = QHBoxLayout()
         legend = QLabel('<span style="color:#ffe079">▲ Estimate</span> &nbsp; '
@@ -194,9 +271,12 @@ class Window(QWidget):
         self.state = QLabel("STARTING")
         middle.addWidget(self.state)
         root.addLayout(middle)
-        hint = QLabel("Click blue to navigate   •   Shift + click to reseed   •   Purple: low passage   •   Grid: 2 m")
-        hint.setStyleSheet("color:#a4b9cd")
-        root.addWidget(hint)
+        self.hint = QLabel()
+        self.hint.setStyleSheet("color:#a4b9cd")
+        root.addWidget(self.hint)
+        self.toggle_teleport(demo)
+        if demo:
+            button.setChecked(True)
         self.node = MapNode(self)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.spin_ros)
@@ -206,6 +286,16 @@ class Window(QWidget):
         if seed:
             self.map.goal = None
         self.node.click(x, y, seed)
+
+    def teleport(self, x, y, yaw):
+        self.node.teleport(x, y, yaw)
+
+    def toggle_teleport(self, enabled):
+        self.map.teleport_mode = enabled
+        self.map.drag = None
+        self.map.update()
+        self.hint.setText("Drag from a blue cell to set simulated pose   •   Pink: last test pose"
+                          if enabled else "Click blue to navigate   •   Shift + click to reseed   •   Purple: low passage")
 
     def spin_ros(self):
         try:
@@ -223,7 +313,7 @@ class Window(QWidget):
         ok = msg.data in ("LOCALIZED", "TRACKING_MPC", "PASSAGE_APPROACH", "PASSAGE_CROSS",
                           "PASSAGE_DEPART", "ARRIVED")
         self.state.setStyleSheet(f"color:{'#9aff8f' if ok else '#ffb984'};font-weight:650;")
-        if msg.data in ("LOCALIZATION_LOST", "RELOCALIZING"):
+        if msg.data in ("LOCALIZATION_LOST", "RELOCALIZING", "RELOCALIZING_GLOBAL"):
             self.map.robot = None
             self.pose_label.setText("MAP POSE  —")
             self.map.update()
@@ -243,10 +333,12 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--capture", type=Path)
     p.add_argument("--paired", action="store_true")
+    p.add_argument("--stacked", action="store_true")
+    p.add_argument("--relocalize-demo", action="store_true")
     a, args = p.parse_known_args()
     rclpy.init(args=args)
     app = QApplication([])
-    window = Window(a.capture, a.paired)
+    window = Window(a.capture, a.paired, a.relocalize_demo, a.stacked)
     window.show()
     try:
         app.exec_()

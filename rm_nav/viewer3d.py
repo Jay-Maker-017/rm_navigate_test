@@ -20,8 +20,8 @@ from scipy.spatial.transform import Rotation
 from std_msgs.msg import String
 from sensor_msgs.msg import JointState
 
-from .common import ASSETS
 from .gimbal import ground_heading, wrap
+from .scene import model_for_scene
 from .terrain import Terrain
 from .window_layout import place_paired
 
@@ -73,8 +73,8 @@ class Viewport(QWidget):
 
 
 class Scene:
-    def __init__(self):
-        self.model = mujoco.MjModel.from_xml_path(str(ASSETS / "nav_scene.xml"))
+    def __init__(self, markers=False):
+        self.model = model_for_scene(markers)
         self.data = mujoco.MjData(self.model)
         self.robot = self.model.body("guibu").mocapid[0]
         self.model.vis.global_.offwidth = WIDTH
@@ -133,12 +133,12 @@ class Scene:
 
 
 class Window(QWidget):
-    def __init__(self, capture, paired, capture_state):
+    def __init__(self, capture, paired, capture_state, markers=False, stacked=False):
         super().__init__()
         self.setWindowTitle("RM27 MuJoCo · 3D")
         self.resize(930, 655)
-        if paired:
-            place_paired(self, right=True)
+        if paired or stacked:
+            place_paired(self, right=True, stacked=stacked)
         self.setStyleSheet("QWidget {background:#172332;color:#edf4fa;font-size:14px;}"
                            "QPushButton {background:#27445a;border:1px solid #476781;"
                            "border-radius:4px;padding:5px 12px;}"
@@ -163,6 +163,7 @@ class Window(QWidget):
         layout.addWidget(self.view, 1)
         foot = QHBoxLayout()
         self.telemetry = QLabel("SIM POSE  —")
+        self.telemetry.setWordWrap(True)
         foot.addWidget(self.telemetry)
         foot.addStretch()
         self.status = QLabel("STARTING")
@@ -173,7 +174,7 @@ class Window(QWidget):
         hint.setStyleSheet("color:#a4b9cd")
         layout.addWidget(hint)
 
-        self.scene = Scene()
+        self.scene = Scene(markers)
         self.node = Node("rm27_mujoco_viewer")
         self.node.create_subscription(PoseStamped, "/sim/ground_truth", self.on_pose, 3)
         self.node.create_subscription(PathMsg, "/global_path", self.on_route, LATCH)
@@ -280,13 +281,15 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--capture", type=Path)
     parser.add_argument("--capture-state", default="TRACKING_MPC")
+    parser.add_argument("--recovery-markers", action="store_true")
     parser.add_argument("--paired", action="store_true")
+    parser.add_argument("--stacked", action="store_true")
     a, args = parser.parse_known_args()
     rclpy.init(args=args, signal_handler_options=SignalHandlerOptions.NO)
     app = QApplication([])
     for operation in (signal.SIGINT, signal.SIGTERM):
         signal.signal(operation, lambda *_: app.quit())
-    window = Window(a.capture, a.paired, a.capture_state)
+    window = Window(a.capture, a.paired, a.capture_state, a.recovery_markers, a.stacked)
     window.show()
     try:
         app.exec_()

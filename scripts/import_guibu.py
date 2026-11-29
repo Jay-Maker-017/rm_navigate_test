@@ -64,7 +64,7 @@ def generate(source):
     walk(doc.find("./worldbody/body[@name='vehicle']"), robot)
     platform = robot.find("./body[@name='large_yaw']")
     for old in doc.findall(".//site"):
-        if old.get("name") == "mid360_left":
+        if old.get("name") in ("mid360_left", "mid360_right"):
             platform.append(old)
     ET.SubElement(robot, "site", name="imu", pos=".00489506146 .171710151 .1823674096",
                   size=".004", rgba="0 0 0 0")

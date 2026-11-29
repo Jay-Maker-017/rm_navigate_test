@@ -13,7 +13,7 @@ import numpy as np
 from scipy.signal import find_peaks
 
 ROOT = Path(__file__).resolve().parents[1]
-RUNS = ROOT / "artifacts" / "runs"
+RUNS = Path(os.environ.get("RM_NAV_RUNS", str(ROOT / "artifacts" / "runs"))).resolve()
 
 
 def drive_case(name, target, spawn=None, yaw=None, extra_args=(), domain=None, arrival_samples=8):

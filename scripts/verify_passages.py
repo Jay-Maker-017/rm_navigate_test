@@ -52,15 +52,16 @@ def verify(case, gate, spawn, target, domain, bump=False, direction=1):
         approach = [r for r in phases if r["status"] == "PASSAGE_APPROACH"]
         assert all(r["gimbal_locked"] == "0" for r in approach + [r for r in phases if r["status"] == "PASSAGE_DEPART"]), log
         approaching_heading = values(approach, "chassis_yaw")[:, 0]
-        assert np.max(np.abs(np.angle(np.exp(1j*(approaching_heading-gate.heading(direction)))))) < math.radians(7), log
+        assert max(map(gate.yaw_error, approaching_heading)) < math.radians(7), log
         approach_spin = float(np.median(values(approach, "gimbal_ground_rate")))
         assert abs(approach_spin-GROUND_SPIN_RATE) < .4, (log, approach_spin)
         approach_stats["gimbal_ground_spin_while_approaching_rad_s"] = approach_spin
     errors = values(cross, "error_xy")[:, 0]
     body_angles = values(cross, "chassis_yaw")[:, 0]
+    body_quarter = round((np.median(body_angles[under])-gate.heading(direction))/(math.pi/2)) % 4
     gimbal_angles = values(cross, "gimbal_yaw")[:, 0]
     roll = values(cross, "roll")[:, 0]
-    body_delta = np.angle(np.exp(1j*(body_angles[under]-gate.heading(direction))))
+    body_delta = np.array([gate.yaw_error(angle) for angle in body_angles[under]])
     gimbal_delta = np.angle(np.exp(1j*gimbal_angles[under]))
     assert np.max(np.abs(body_delta)) < math.radians(7), log
     assert np.max(np.abs(gimbal_delta)) < math.radians(2.6) and np.min(roll[under]) > math.radians(88), log
@@ -85,6 +86,7 @@ def verify(case, gate, spawn, target, domain, bump=False, direction=1):
             assert np.isfinite(margin) and margin >= MIN_WALL_MARGIN, (log, margin)
             approach_stats.update(mesh_side_wall_margin_m=margin, centerline_x_m=float(gate.center[0]))
     return dict(gate=gate.name, direction=direction, spawn_xy=spawn, goal_xy=target, measured_clearance_m=headroom,
+                chassis_orientation=("forward", "sideways", "reverse", "sideways")[body_quarter],
                 align_distance_from_roof_center_m=-transitions["PASSAGE_ALIGN"],
                 gimbal_home_distance_from_roof_center_m=-transitions["PASSAGE_HOME"],
                 fold_distance_from_roof_center_m=-transitions["PASSAGE_FOLD"],
@@ -116,4 +118,5 @@ if __name__ == "__main__":
         for args, job in zip(runs, [pool.submit(verify, *args) for args in runs]):
             results[args[0]] = job.result()
             print(args[0], results[args[0]], flush=True)
+    assert {report["chassis_orientation"] for report in results.values()} == {"forward", "reverse", "sideways"}
     (ROOT / "artifacts/passage_verification.json").write_text(json.dumps(results, indent=2)+"\n")

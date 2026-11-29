@@ -1,21 +1,22 @@
 """Kinematic omni chassis in MuJoCo with terrain attitude and time-resolved LiDAR."""
 from dataclasses import dataclass
-
 from math import cos, sin
 
 import mujoco
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from .geometry import arena_caster
+from .geometry import RobotOcclusion, arena_caster
 from .gimbal import (GROUND_SPIN_RATE, TUCK_YAW, ground_heading, joint_speed_for_ground_spin,
                      lidar_to_imu, roll_torque, wrap, yaw_torque)
 from .passages import MAX_HEADING_ERROR, MIN_WALL_MARGIN
-from .common import ASSETS, LIDAR, ROBOT, planar, rigid
+from .common import LIDAR, LIDAR_POS, ROBOT, planar, rigid
+from .scene import model_for_scene
 
 DT = .005
 SCAN_TICKS = 20
-RAYS_PER_TICK = 96
+LEFT_RAYS_PER_TICK = 192
+RIGHT_RAYS_PER_TICK = 96
 
 
 @dataclass
@@ -24,15 +25,20 @@ class Scan:
     xyz: np.ndarray
     offsets_ns: np.ndarray
     compensated_xyz: np.ndarray
+    visibility: np.ndarray
 
 
 class Sim:
-    def __init__(self, terrain, xy, yaw=0.0, gimbal_spin=GROUND_SPIN_RATE):
+    def __init__(self, terrain, xy, yaw=0.0, gimbal_spin=GROUND_SPIN_RATE,
+                 centered_imu=False, markers=False):
         self.terrain = terrain
-        self.model = mujoco.MjModel.from_xml_path(str(ASSETS / "nav_scene.xml"))
+        self.model = model_for_scene(markers)
         self.data = mujoco.MjData(self.model)
         self.lidar = self.model.site(LIDAR["frame"]).id
-        self.imu = self.model.site("imu").id
+        self.right_lidar = self.model.site(ROBOT["lidars"]["right"]["frame"]).id
+        # A virtual accelerometer at the rotation center observes gravity
+        # without the large acceleration of an offset IMU during spin.
+        self.imu_offset = np.zeros(3) if centered_imu else LIDAR_POS
         self.yaw_joint = self.model.joint("large_yaw")
         self.roll_joint = self.model.joint("fold_roll")
         self.yaw_dof = self.yaw_joint.dofadr[0]
@@ -52,14 +58,35 @@ class Sim:
         self.stops = 0
         self.scan_start = 0
         self.points, self.offsets, self.compensated = [], [], []
+        self.visibility = []
+        self.show_visibility = False
         self.last_accel = np.zeros(3)
         self.update_pose()
         self.data.time = self.ns * 1e-9
         mujoco.mj_forward(self.model, self.data)
         self.rays = arena_caster(self.model, self.data)
-        self.imu_pos = self.data.site_xpos[self.imu].copy()
+        self.occlusion = RobotOcclusion(self.model, self.data)
+        self.imu_pos = self.imu_position()
         self.imu_vel = np.zeros(3)
         self.imu_rot = self.rot.copy()
+
+    def teleport(self, xy, yaw, spin):
+        self.xy[:] = xy
+        self.yaw = yaw
+        self.v[:] = (0., 0., spin)
+        self.active_passage = None
+        self.lock_gimbal = self.fold_gimbal = False
+        self.points.clear()
+        self.offsets.clear()
+        self.compensated.clear()
+        self.visibility.clear()
+        self.update_pose()
+        mujoco.mj_forward(self.model, self.data)
+        self.imu_pos = self.imu_position()
+        self.imu_vel = self.rot @ np.cross([0., 0., spin], self.rot.T @
+                                                       (self.imu_pos-self.data.mocap_pos[0]))
+        self.imu_rot = self.rot.copy()
+        self.last_accel.fill(0.)
 
     @property
     def ns(self):
@@ -68,6 +95,9 @@ class Sim:
     @property
     def pose(self):
         return rigid(self.rot, self.data.mocap_pos[0].copy())
+
+    def imu_position(self):
+        return self.data.mocap_pos[0] + self.rot @ self.imu_offset
 
     @property
     def joints(self):
@@ -138,7 +168,7 @@ class Sim:
         mujoco.mj_forward(self.model, self.data)
         self.gimbal_ground_rate = wrap(ground_heading(self.rot, self.data.joint("large_yaw").qpos[0])
                                        - ground_heading(previous_rot, angle))/DT
-        p = self.data.site_xpos[self.imu].copy()
+        p = self.imu_position()
         iv = (p - self.imu_pos)/DT
         # Pose is set by the kinematic chassis; derive the IMU signal at its actual lever arm.
         accel = (iv - self.imu_vel)/DT
@@ -148,31 +178,51 @@ class Sim:
         self.imu_pos, self.imu_vel, self.imu_rot = p, iv, self.rot.copy()
         return proper_accel, gyro, self.acquire()
 
-    def acquire(self):
-        if not self.points:
-            self.scan_start = self.ns
-        i = (self.tick*RAYS_PER_TICK + np.arange(RAYS_PER_TICK)).astype(float)
-        # Low discrepancy 360° sweep across the MID-360 vertical field of view.
+    def cast(self, site, count, phase, show):
+        i = (self.tick*count + np.arange(count) + phase).astype(float)
         az = 2*np.pi*np.mod(.618033988749895*i, 1.)
         el = np.deg2rad(-7. + 59.*np.mod(.754877666246693*i, 1.))
         dirs = np.column_stack((np.cos(el)*np.cos(az), np.cos(el)*np.sin(az), np.sin(el)))
-        rot = self.data.site_xmat[self.lidar].reshape(3, 3)
-        origin = self.data.site_xpos[self.lidar]
-        locations, indices, _ = self.rays.intersects_location(
-            np.repeat(origin[None, :], len(dirs), axis=0), dirs @ rot.T, multiple_hits=False)
-        local = (locations - origin) @ rot
-        dist = np.linalg.norm(local, axis=1)
-        good = (dist >= .22) & (dist <= 18.)
-        # Stable point order inside each 5 ms acquisition interval.
-        points = local[good][np.argsort(indices[good])]
+        world_dirs = dirs @ self.data.site_xmat[site].reshape(3, 3).T
+        origin = self.data.site_xpos[site]
+        self_hit = self.occlusion.ranges(self.data, site, origin, world_dirs)
+        clear = np.flatnonzero(~np.isfinite(self_hit))
+        points = np.empty((0, 3))
+        trace = []
+        if len(clear):
+            location, ray, _ = self.rays.intersects_location(
+                np.broadcast_to(origin, (len(clear), 3)), world_dirs[clear], multiple_hits=False)
+            rays = clear[ray]
+            dist = np.linalg.norm(location-origin, axis=1)
+            good = np.flatnonzero((dist >= .22) & (dist <= 18.))
+            ordered = good[np.argsort(rays[good])]
+            points = dirs[rays[ordered]]*dist[ordered, None]
+            if show:
+                trace.append(np.column_stack((location[good], np.full(len(good), int(phase != 0)))))
+        if show:
+            blocked = np.flatnonzero(np.isfinite(self_hit))
+            hit = origin+world_dirs[blocked]*self_hit[blocked, None]
+            trace.append(np.column_stack((hit, np.full(len(hit), 2+int(phase != 0)))))
+        return points, trace
+
+    def acquire(self):
+        if not self.points:
+            self.scan_start = self.ns
+        points, trace = self.cast(self.lidar, LEFT_RAYS_PER_TICK, 0, self.show_visibility)
+        if self.show_visibility:
+            _, right = self.cast(self.right_lidar, RIGHT_RAYS_PER_TICK, 1039, True)
+            self.visibility.extend(trace+right)
         self.points.append(points)
         # Measured at this firing time, not extrapolated from the requested spin rate.
-        self.compensated.append(lidar_to_imu(points, self.joints[0][0]))
+        self.latest_imu_points = lidar_to_imu(points, self.joints[0][0], self.imu_offset)
+        self.compensated.append(self.latest_imu_points)
         # Rays fired in one 5 ms integration interval share the MuJoCo sensor pose.
-        self.offsets.append(np.full(good.sum(), self.ns - self.scan_start, dtype=np.uint32))
+        self.offsets.append(np.full(len(points), self.ns - self.scan_start, dtype=np.uint32))
         if len(self.points) != SCAN_TICKS:
             return None
         scan = Scan(self.scan_start, np.vstack(self.points), np.concatenate(self.offsets),
-                    np.vstack(self.compensated))
+                    np.vstack(self.compensated),
+                    np.vstack(self.visibility) if self.visibility else np.empty((0, 4)))
         self.points, self.offsets, self.compensated = [], [], []
+        self.visibility = []
         return scan

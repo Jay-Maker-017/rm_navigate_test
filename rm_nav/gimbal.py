@@ -16,10 +16,10 @@ def wrap(angle):
     return math.atan2(math.sin(angle), math.cos(angle))
 
 
-def lidar_to_imu(points, encoder_yaw):
+def lidar_to_imu(points, encoder_yaw, imu_offset=LIDAR_POS):
     """Apply the measured platform pose to one firing batch, in base IMU axes."""
     xyz = points @ LIDAR_ROT.T + (LIDAR_POS - PIVOT)
-    return xyz @ planar(encoder_yaw).T + PIVOT - LIDAR_POS
+    return xyz @ planar(encoder_yaw).T + PIVOT - imu_offset
 
 
 def platform_in_base(encoder_yaw):

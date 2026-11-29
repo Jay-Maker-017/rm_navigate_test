@@ -52,7 +52,7 @@ class Passage:
         return math.atan2(direction*self.axis[1], direction*self.axis[0])
 
     def yaw_error(self, yaw):
-        return abs(math.remainder(yaw-self.heading(1), math.pi))
+        return abs(math.remainder(yaw-self.heading(1), math.pi/2))
 
     def footprint_halfspan(self, yaw):
         # Projection of a conservative square enclosing the CAD chassis.
@@ -120,6 +120,10 @@ class Crossing:
     @property
     def heading(self):
         return self.passage.heading(self.direction)
+
+    def nearest_heading(self, yaw):
+        """Latch the nearest heading with one pair of square edges along the lane."""
+        return wrap(yaw + math.remainder(self.heading-yaw, math.pi/2))
 
 
 def split_route(points, terrain):
