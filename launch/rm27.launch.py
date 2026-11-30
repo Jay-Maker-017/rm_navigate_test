@@ -73,7 +73,7 @@ def setup(context):
                        additional_env={"PYTHONUNBUFFERED": "1"},
                        on_exit=[EmitEvent(event=Shutdown(reason="MuJoCo bridge closed"))]),
         Node(package="point_lio", executable="pointlio_mapping", name="point_lio",
-             parameters=[str(ROOT / "config/point_lio.yaml")], output="screen",
+             parameters=[str(ROOT / "config/point_lio.yaml")], cwd=str(ROOT), output="screen",
              condition=IfCondition("false" if demo_mode else "true")),
         Node(package="small_gicp_relocalization", executable="small_gicp_relocalization_node",
              name="small_gicp_relocalization",

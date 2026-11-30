@@ -1,13 +1,53 @@
-.venv/
+# Workstation settings and tools
+.vscode/
+.idea/
+.cache/
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Python environments and caches
+/.venv/
+/venv/
 __pycache__/
+*.py[cod]
 .pytest_cache/
-upstream/
-build/
-install/
-log/
-artifacts/runs/
-assets/arena.obj
-assets/arena.xml
-assets/prior.pcd
-assets/terrain.npz
-assets/passages.npz
+.mypy_cache/
+.ruff_cache/
+.coverage
+
+# Local ROS workspaces, compiler products and legacy upstream checkouts
+/build/
+/install/
+/log/
+/upstream/
+*.log
+compile_commands.json
+*.so
+*.so.*
+*.a
+*.o
+
+# Generated RM27 geometry, costmap and runs; GLB, MJCF and STL are source assets
+/assets/arena.obj
+/assets/arena.xml
+/assets/prior.pcd
+/assets/terrain.npz
+/assets/passages.npz
+/artifacts/runs/
+
+# Optional CAD originals; the simulator uses the checked-in exports
+*.[sS][tT][eE][pP]
+*.[sS][tT][pP]
+*.[sS][lL][dD][pP][rR][tT]
+*.[sS][lL][dD][aA][sS][mM]
+*.[sS][lL][dD][dD][rR][wW]
+
+# ROS bags and machine-local environment files
+*.db3
+*.db3-wal
+*.db3-shm
+*.mcap
+.env
+.env.*
+!.env.example

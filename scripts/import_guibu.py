@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Copy the existing WSL CAD export into a project-local MuJoCo include."""
+"""Regenerate the navigation model from the bundled or a replacement CAD export."""
 import argparse
 from pathlib import Path
 import shutil
@@ -9,8 +9,11 @@ ROOT = Path(__file__).resolve().parents[1] / "assets"
 KEEP_TYPES = {"mesh", "cylinder", "box"}
 
 
-def generate(source):
-    doc = ET.parse(source / "passage.xml").getroot()
+def generate(source, output=ROOT):
+    source = source.resolve()
+    if source.is_dir():
+        source /= "passage.xml"
+    doc = ET.parse(source).getroot()
     meshes = {el.get("name"): el for el in doc.find("asset")}
     assets = ET.Element("mujocoinclude")
     bodies = ET.Element("mujocoinclude")
@@ -52,15 +55,19 @@ def generate(source):
                     key = attrib["mesh"]
                     mesh = meshes[key]
                     filepath = Path(mesh.get("file"))
-                    dest = ROOT / "guibu_meshes" / filepath.name
+                    dest = output / "guibu_meshes" / filepath.name
                     if asset.find(f"mesh[@name='{key}']") is None:
-                        shutil.copyfile(source / filepath, dest)
+                        origin = source.parent / filepath
+                        if not origin.is_file():
+                            raise FileNotFoundError(f"Missing CAD mesh: {origin}")
+                        if origin.resolve() != dest.resolve():
+                            shutil.copyfile(origin, dest)
                         attrs = mesh.attrib | {"file": f"guibu_meshes/{dest.name}",
                                                "inertia": "shell", "maxhullvert": "24"}
                         ET.SubElement(asset, "mesh", attrs)
                 ET.SubElement(new, "geom", attrib)
 
-    (ROOT / "guibu_meshes").mkdir(exist_ok=True)
+    (output / "guibu_meshes").mkdir(parents=True, exist_ok=True)
     walk(doc.find("./worldbody/body[@name='vehicle']"), robot)
     platform = robot.find("./body[@name='large_yaw']")
     for old in doc.findall(".//site"):
@@ -70,10 +77,13 @@ def generate(source):
                   size=".004", rgba="0 0 0 0")
     for name, data in (("guibu_assets.xml", assets), ("guibu_body.xml", bodies)):
         ET.indent(data)
-        ET.ElementTree(data).write(ROOT / name, encoding="unicode")
+        (output / name).write_text(ET.tostring(data, encoding="unicode") + "\n")
 
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("cad_export", default=Path.home() / "robot_passage_sim", nargs="?", type=Path)
-    generate(p.parse_args().cad_export)
+    p.add_argument("cad_export", default=ROOT / "guibu_source.xml", nargs="?", type=Path,
+                   help="MJCF file or directory containing passage.xml (default: bundled export)")
+    p.add_argument("--output", default=ROOT, type=Path, help="asset directory to write")
+    args = p.parse_args()
+    generate(args.cad_export, args.output)

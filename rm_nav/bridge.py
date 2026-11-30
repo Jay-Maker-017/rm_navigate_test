@@ -263,7 +263,7 @@ class Bridge(Node):
         from ament_index_python.packages import get_package_prefix
         exe = Path(get_package_prefix("point_lio")) / "lib/point_lio/pointlio_mapping"
         self.lio = subprocess.Popen([str(exe), "--ros-args", "-r", "__node:=point_lio",
-                                     "--params-file", str(ROOT / "config/point_lio.yaml")])
+                                     "--params-file", str(ROOT / "config/point_lio.yaml")], cwd=ROOT)
 
     def stop_lio(self):
         if self.lio is not None and self.lio.poll() is None:

@@ -1,0 +1,265 @@
+<mujoco model="Half-swerve passage test">
+  <compiler angle="degree" autolimits="true" />
+  <option timestep=".002" gravity="0 0 0" integrator="implicitfast" />
+  <visual>
+    <global offwidth="960" offheight="720" />
+    <headlight ambient=".4 .4 .4" diffuse=".7 .7 .7" />
+  </visual>
+  <default>
+    <joint damping="1" />
+    <geom friction=".5 .02 .001" />
+    <default class="wheel">
+      <geom type="cylinder" euler="90 0 0" contype="0" conaffinity="0" rgba=".12 .15 .18 1" />
+      <joint axis="0 1 0" damping=".07" armature=".015" />
+    </default>
+    <default class="motor_housing">
+      <geom contype="0" conaffinity="0" rgba=".47 .52 .58 1" />
+    </default>
+    <default class="chassis">
+      <geom type="box" contype="1" conaffinity="6" rgba=".2 .32 .43 1" />
+    </default>
+    <default class="folding">
+      <geom type="box" contype="2" conaffinity="5" rgba=".88 .59 .22 1" />
+    </default>
+    <default class="gate">
+      <geom type="box" contype="4" conaffinity="3" rgba=".25 .66 .61 .8" />
+    </default>
+  </default>
+  <asset>
+    <mesh name="cad_steer_wheel" file="guibu_meshes/steer_wheel.stl" />
+    <mesh name="cad_part_000_00" file="guibu_meshes/part_000_00.stl" />
+    <mesh name="cad_part_000_01" file="guibu_meshes/part_000_01.stl" />
+    <mesh name="cad_part_000_02" file="guibu_meshes/part_000_02.stl" />
+    <mesh name="cad_part_000_03" file="guibu_meshes/part_000_03.stl" />
+    <mesh name="cad_part_001_04" file="guibu_meshes/part_001_04.stl" />
+    <mesh name="cad_part_002_05" file="guibu_meshes/part_002_05.stl" />
+    <mesh name="cad_part_003_06" file="guibu_meshes/part_003_06.stl" />
+    <mesh name="cad_part_001_07" file="guibu_meshes/part_001_07.stl" />
+    <mesh name="cad_part_004_08" file="guibu_meshes/part_004_08.stl" />
+    <mesh name="cad_part_005_09" file="guibu_meshes/part_005_09.stl" />
+    <mesh name="cad_part_006_10" file="guibu_meshes/part_006_10.stl" />
+    <mesh name="cad_part_007_11" file="guibu_meshes/part_007_11.stl" />
+    <mesh name="cad_part_008_12" file="guibu_meshes/part_008_12.stl" />
+    <mesh name="cad_part_009_13" file="guibu_meshes/part_009_13.stl" />
+    <mesh name="cad_part_010_14" file="guibu_meshes/part_010_14.stl" />
+    <mesh name="cad_part_011_15" file="guibu_meshes/part_011_15.stl" />
+    <mesh name="cad_part_012_16" file="guibu_meshes/part_012_16.stl" />
+    <mesh name="cad_part_013_17" file="guibu_meshes/part_013_17.stl" />
+    <mesh name="cad_part_014_18" file="guibu_meshes/part_014_18.stl" />
+    <mesh name="cad_part_015_19" file="guibu_meshes/part_015_19.stl" />
+    <mesh name="cad_part_016_20" file="guibu_meshes/part_016_20.stl" />
+    <mesh name="cad_part_017_21" file="guibu_meshes/part_017_21.stl" />
+    <mesh name="cad_part_018_22" file="guibu_meshes/part_018_22.stl" />
+    <mesh name="cad_part_015_23" file="guibu_meshes/part_015_23.stl" />
+    <mesh name="cad_part_019_24" file="guibu_meshes/part_019_24.stl" />
+    <mesh name="cad_part_015_25" file="guibu_meshes/part_015_25.stl" />
+    <mesh name="cad_part_020_26" file="guibu_meshes/part_020_26.stl" />
+    <mesh name="cad_part_018_27" file="guibu_meshes/part_018_27.stl" />
+    <mesh name="cad_part_021_28" file="guibu_meshes/part_021_28.stl" />
+    <mesh name="cad_part_015_29" file="guibu_meshes/part_015_29.stl" />
+    <mesh name="cad_part_022_30" file="guibu_meshes/part_022_30.stl" />
+    <mesh name="cad_part_023_31" file="guibu_meshes/part_023_31.stl" />
+    <mesh name="cad_part_024_32" file="guibu_meshes/part_024_32.stl" />
+    <mesh name="cad_part_025_33" file="guibu_meshes/part_025_33.stl" />
+    <mesh name="cad_part_026_34" file="guibu_meshes/part_026_34.stl" />
+    <mesh name="cad_part_027_35" file="guibu_meshes/part_027_35.stl" />
+    <mesh name="cad_part_028_36" file="guibu_meshes/part_028_36.stl" />
+    <mesh name="cad_part_029_37" file="guibu_meshes/part_029_37.stl" />
+    <mesh name="cad_part_030_38" file="guibu_meshes/part_030_38.stl" />
+    <mesh name="cad_part_031_39" file="guibu_meshes/part_031_39.stl" />
+    <mesh name="cad_part_032_40" file="guibu_meshes/part_032_40.stl" />
+    <mesh name="cad_part_033_41" file="guibu_meshes/part_033_41.stl" />
+    <mesh name="cad_camera_000_42" file="guibu_meshes/camera_000_42.stl" />
+    <mesh name="cad_camera_001_43" file="guibu_meshes/camera_001_43.stl" />
+    <mesh name="cad_camera_002_44" file="guibu_meshes/camera_002_44.stl" />
+    <mesh name="cad_camera_003_45" file="guibu_meshes/camera_003_45.stl" />
+    <mesh name="cad_camera_004_46" file="guibu_meshes/camera_004_46.stl" />
+    <mesh name="exterior_47" file="guibu_meshes/exterior_47.stl" />
+    <mesh name="exterior_48" file="guibu_meshes/exterior_48.stl" />
+    <mesh name="exterior_49" file="guibu_meshes/exterior_49.stl" />
+    <mesh name="exterior_50" file="guibu_meshes/exterior_50.stl" />
+    <mesh name="exterior_51" file="guibu_meshes/exterior_51.stl" />
+    <mesh name="exterior_52" file="guibu_meshes/exterior_52.stl" />
+    <mesh name="exterior_53" file="guibu_meshes/exterior_53.stl" />
+    <mesh name="exterior_54" file="guibu_meshes/exterior_54.stl" />
+    <mesh name="exterior_55" file="guibu_meshes/exterior_55.stl" />
+    <mesh name="exterior_56" file="guibu_meshes/exterior_56.stl" />
+    <mesh name="exterior_57" file="guibu_meshes/exterior_57.stl" />
+    <mesh name="exterior_58" file="guibu_meshes/exterior_58.stl" />
+    <mesh name="exterior_59" file="guibu_meshes/exterior_59.stl" />
+    <mesh name="exterior_60" file="guibu_meshes/exterior_60.stl" />
+    <mesh name="exterior_61" file="guibu_meshes/exterior_61.stl" />
+    <mesh name="exterior_62" file="guibu_meshes/exterior_62.stl" />
+    <mesh name="exterior_63" file="guibu_meshes/exterior_63.stl" />
+    <mesh name="exterior_64" file="guibu_meshes/exterior_64.stl" />
+    <mesh name="exterior_65" file="guibu_meshes/exterior_65.stl" />
+    <mesh name="exterior_66" file="guibu_meshes/exterior_66.stl" />
+    <mesh name="exterior_67" file="guibu_meshes/exterior_67.stl" />
+    <mesh name="exterior_68" file="guibu_meshes/exterior_68.stl" />
+    <mesh name="exterior_69" file="guibu_meshes/exterior_69.stl" />
+    <mesh name="exterior_70" file="guibu_meshes/exterior_70.stl" />
+    <mesh name="exterior_71" file="guibu_meshes/exterior_71.stl" />
+    <mesh name="exterior_72" file="guibu_meshes/exterior_72.stl" />
+    <mesh name="exterior_73" file="guibu_meshes/exterior_73.stl" />
+    <mesh name="exterior_74" file="guibu_meshes/exterior_74.stl" />
+    <mesh name="exterior_75" file="guibu_meshes/exterior_75.stl" />
+  </asset>
+  <worldbody>
+    <light pos="0 -2 3" dir="0 1 -1" directional="true" />
+    <geom type="plane" size="5 5 .1" contype="0" conaffinity="0" rgba=".2 .23 .27 1" />
+    <geom name="gate_top" class="gate" pos="0 0 .2825" size=".17 .38 .0275" />
+    <camera name="overview" pos="1.30 -1.72 1.40" xyaxes=".80 .60 0 -.32 .43 .84" fovy="39" />
+    <geom name="gate_left" class="gate" pos="0 .415 .155" size=".17 .045 .155" />
+    <geom name="gate_right" class="gate" pos="0 -.415 .155" size=".17 .045 .155" />
+    <body name="vehicle" pos="-1.1 0 .056">
+      <joint name="travel_x" type="slide" axis="1 0 0" damping="2" />
+      <joint name="travel_y" type="slide" axis="0 1 0" damping="2" />
+      <joint name="travel_yaw" axis="0 0 1" damping=".3" />
+      <geom name="chassis_base" class="chassis" pos="0 0 -.006" size=".225 .225 .017" mass="7" rgba="0 0 0 0" />
+      <geom name="chassis_deck" class="chassis" pos="0 0 .0375" size=".217 .217 .0195" mass="3" rgba="0 0 0 0" />
+      <geom class="motor_housing" type="box" pos="-.19 .19 .002" size=".024 .026 .033" />
+      <geom class="motor_housing" type="box" pos=".19 -.19 .002" size=".024 .026 .033" />
+      <geom class="motor_housing" type="box" pos=".191768 .191768 .002" euler="0 0 -45" size=".022 .026 .023" />
+      <geom class="motor_housing" type="box" pos="-.191768 -.191768 .002" euler="0 0 135" size=".022 .026 .023" />
+      <body name="steer_a" pos="-.190 .190 -.0065">
+        <joint name="steer_a" axis="0 0 1" damping=".15" />
+        <geom class="motor_housing" type="cylinder" size=".025 .014" pos="0 0 .033" />
+        <body name="swerve_a">
+          <joint name="swerve_a" class="wheel" />
+          <geom class="wheel" type="mesh" mesh="cad_steer_wheel" mass=".22" />
+          <geom class="motor_housing" type="box" pos="0 .009 .022" size=".008 .003 .009" rgba=".8 .85 .88 1" />
+        </body>
+      </body>
+      <body name="steer_b" pos=".190 -.190 -.0065">
+        <joint name="steer_b" axis="0 0 1" damping=".15" />
+        <geom class="motor_housing" type="cylinder" size=".025 .014" pos="0 0 .033" />
+        <body name="swerve_b">
+          <joint name="swerve_b" class="wheel" />
+          <geom class="wheel" type="mesh" mesh="cad_steer_wheel" mass=".22" />
+          <geom class="motor_housing" type="box" pos="0 .009 .022" size=".008 .003 .009" rgba=".8 .85 .88 1" />
+        </body>
+      </body>
+      <body name="omni_a" pos=".191768 .191768 0" euler="0 0 -45">
+        <joint name="omni_a" class="wheel" />
+        <geom class="wheel" size=".056 .015" rgba="0 0 0 0" />
+        <geom class="motor_housing" type="box" pos="0 .016 .023" size=".008 .003 .009" rgba=".56 .8 .81 1" />
+        <geom name="exterior_62" type="mesh" mesh="exterior_62" mass="0" contype="0" conaffinity="0" group="2" rgba=".48 .54 .58 1" />
+        <geom name="exterior_64" type="mesh" mesh="exterior_64" mass="0" contype="0" conaffinity="0" group="2" rgba=".48 .54 .58 1" />
+        <geom name="exterior_66" type="mesh" mesh="exterior_66" mass="0" contype="0" conaffinity="0" group="2" rgba=".48 .54 .58 1" />
+        <geom name="exterior_68" type="mesh" mesh="exterior_68" mass="0" contype="0" conaffinity="0" group="2" rgba=".48 .54 .58 1" />
+        <geom name="exterior_70" type="mesh" mesh="exterior_70" mass="0" contype="0" conaffinity="0" group="2" rgba=".48 .54 .58 1" />
+        <geom name="exterior_72" type="mesh" mesh="exterior_72" mass="0" contype="0" conaffinity="0" group="2" rgba=".48 .54 .58 1" />
+        <geom name="exterior_74" type="mesh" mesh="exterior_74" mass="0" contype="0" conaffinity="0" group="2" rgba=".48 .54 .58 1" />
+        <geom name="exterior_tread_omni_a" type="cylinder" euler="90 0 0" size=".056 .009" mass="0" contype="0" conaffinity="0" rgba=".09 .10 .12 1" />
+      </body>
+      <body name="omni_b" pos="-.191768 -.191768 0" euler="0 0 135">
+        <joint name="omni_b" class="wheel" />
+        <geom class="wheel" size=".056 .015" rgba="0 0 0 0" />
+        <geom class="motor_housing" type="box" pos="0 .016 .023" size=".008 .003 .009" rgba=".56 .8 .81 1" />
+        <geom name="exterior_63" type="mesh" mesh="exterior_63" mass="0" contype="0" conaffinity="0" group="2" rgba=".48 .54 .58 1" />
+        <geom name="exterior_65" type="mesh" mesh="exterior_65" mass="0" contype="0" conaffinity="0" group="2" rgba=".48 .54 .58 1" />
+        <geom name="exterior_67" type="mesh" mesh="exterior_67" mass="0" contype="0" conaffinity="0" group="2" rgba=".48 .54 .58 1" />
+        <geom name="exterior_69" type="mesh" mesh="exterior_69" mass="0" contype="0" conaffinity="0" group="2" rgba=".48 .54 .58 1" />
+        <geom name="exterior_71" type="mesh" mesh="exterior_71" mass="0" contype="0" conaffinity="0" group="2" rgba=".48 .54 .58 1" />
+        <geom name="exterior_73" type="mesh" mesh="exterior_73" mass="0" contype="0" conaffinity="0" group="2" rgba=".48 .54 .58 1" />
+        <geom name="exterior_75" type="mesh" mesh="exterior_75" mass="0" contype="0" conaffinity="0" group="2" rgba=".48 .54 .58 1" />
+        <geom name="exterior_tread_omni_b" type="cylinder" euler="90 0 0" size=".056 .009" mass="0" contype="0" conaffinity="0" rgba=".09 .10 .12 1" />
+      </body>
+      <body name="large_yaw" pos="0 0 .129">
+        <joint name="large_yaw" axis="0 0 1" range="-60 60" damping=".45" />
+        <geom name="yaw_platform" class="chassis" pos=".035 .015 -.056" size=".135 .090 .015" mass=".24" rgba="0 0 0 0" />
+        <geom class="motor_housing" type="box" pos=".150 0 -.040" size=".009 .014 .002" mass="0" rgba=".9 .94 .95 1" />
+        <geom class="motor_housing" type="box" pos=".100 .060 -.022" size=".026 .023 .020" mass="0" rgba=".33 .44 .48 1" />
+        <body name="roll_carrier" pos=".100 .060 0">
+          <joint name="fold_roll" axis="1 0 0" range="-1 86" damping=".65" />
+          <geom name="mast_shell" class="folding" pos="0 0 .094" size=".021 .024 .081" mass=".55" rgba="0 0 0 0" />
+          <body name="small_yaw" pos="0 0 .174">
+            <joint name="small_yaw" axis="0 0 1" range="-75 75" damping=".25" />
+            <geom name="small_yaw_shell" class="folding" size=".027 .027 .014" mass=".14" rgba="0 0 0 0" />
+            <body name="camera_pitch" pos="0 0 .022">
+              <joint name="pitch" axis="0 1 0" range="-30 30" damping=".15" />
+              <geom name="sensor_shell" class="folding" pos=".014 0 .004" size=".035 .032 .023" mass=".25" rgba="0 0 0 0" />
+              <camera name="inspection" pos=".051 0 -.010" xyaxes="0 -1 0 0 0 1" fovy="45" />
+              <geom name="cad_camera_000_42" type="mesh" mesh="cad_camera_000_42" mass="0" group="2" contype="0" conaffinity="0" rgba=".30 .34 .39 1" />
+              <geom name="cad_camera_001_43" type="mesh" mesh="cad_camera_001_43" mass="0" group="2" contype="0" conaffinity="0" rgba=".30 .34 .39 1" />
+              <geom name="cad_camera_002_44" type="mesh" mesh="cad_camera_002_44" mass="0" group="2" contype="0" conaffinity="0" rgba=".30 .34 .39 1" />
+              <geom name="cad_camera_003_45" type="mesh" mesh="cad_camera_003_45" mass="0" group="2" contype="0" conaffinity="0" rgba=".30 .34 .39 1" />
+              <geom name="cad_camera_004_46" type="mesh" mesh="cad_camera_004_46" mass="0" group="2" contype="0" conaffinity="0" rgba=".68 .72 .75 1" />
+            </body>
+            <geom name="cad_part_033_41" type="mesh" mesh="cad_part_033_41" mass="0" group="2" contype="0" conaffinity="0" rgba=".30 .34 .39 1" />
+          </body>
+          <geom name="exterior_47" type="mesh" mesh="exterior_47" mass="0" contype="0" conaffinity="0" group="2" rgba=".51 .59 .65 1" />
+          <geom name="exterior_48" type="mesh" mesh="exterior_48" mass="0" contype="0" conaffinity="0" group="2" rgba=".51 .59 .65 1" />
+          <geom name="exterior_49" type="mesh" mesh="exterior_49" mass="0" contype="0" conaffinity="0" group="2" rgba=".32 .38 .43 1" />
+          <geom name="exterior_50" type="mesh" mesh="exterior_50" mass="0" contype="0" conaffinity="0" group="2" rgba=".32 .38 .43 1" />
+          <geom name="exterior_52" type="mesh" mesh="exterior_52" mass="0" contype="0" conaffinity="0" group="2" rgba=".51 .59 .65 1" />
+        </body>
+        <geom name="cad_part_024_32" type="mesh" mesh="cad_part_024_32" mass="0" group="2" contype="0" conaffinity="0" rgba=".30 .34 .39 1" />
+        <geom name="cad_part_025_33" type="mesh" mesh="cad_part_025_33" mass="0" group="2" contype="0" conaffinity="0" rgba=".30 .34 .39 1" />
+        <geom name="cad_part_026_34" type="mesh" mesh="cad_part_026_34" mass="0" group="2" contype="0" conaffinity="0" rgba=".62 .68 .74 1" />
+        <site name="mid360_left" pos="0.00489506146 0.171710151 0.0533674096" xyaxes="-0.00290323012 -0.866020537 0.5 0.999994381 -0.00335236138 3.20576898e-15" size=".004" rgba=".20 .82 .68 1" />
+        <geom name="cad_part_027_35" type="mesh" mesh="cad_part_027_35" mass="0" group="2" contype="0" conaffinity="0" rgba=".30 .34 .39 1" />
+        <geom name="cad_part_028_36" type="mesh" mesh="cad_part_028_36" mass="0" group="2" contype="0" conaffinity="0" rgba=".62 .68 .74 1" />
+        <site name="mid360_right" pos="0.0260208119 -0.172813798 0.0561397307" xyaxes="0.999994381 -0.00335236138 0 0.00290323012 0.866020537 0.5" size=".004" rgba=".95 .65 .25 1" />
+        <geom name="cad_part_029_37" type="mesh" mesh="cad_part_029_37" mass="0" group="2" contype="0" conaffinity="0" rgba=".30 .34 .39 1" />
+        <geom name="cad_part_030_38" type="mesh" mesh="cad_part_030_38" mass="0" group="2" contype="0" conaffinity="0" rgba=".18 .23 .29 1" />
+        <geom name="cad_part_031_39" type="mesh" mesh="cad_part_031_39" mass="0" group="2" contype="0" conaffinity="0" rgba=".18 .23 .29 1" />
+        <geom name="cad_part_032_40" type="mesh" mesh="cad_part_032_40" mass="0" group="2" contype="0" conaffinity="0" rgba=".30 .34 .39 1" />
+        <geom name="exterior_51" type="mesh" mesh="exterior_51" mass="0" contype="0" conaffinity="0" group="2" rgba=".51 .59 .65 1" />
+        <geom name="exterior_53" type="mesh" mesh="exterior_53" mass="0" contype="0" conaffinity="0" group="2" rgba=".23 .30 .35 1" />
+        <geom name="exterior_54" type="mesh" mesh="exterior_54" mass="0" contype="0" conaffinity="0" group="2" rgba=".23 .30 .35 1" />
+        <geom name="exterior_55" type="mesh" mesh="exterior_55" mass="0" contype="0" conaffinity="0" group="2" rgba=".23 .30 .35 1" />
+        <geom name="exterior_56" type="mesh" mesh="exterior_56" mass="0" contype="0" conaffinity="0" group="2" rgba=".23 .30 .35 1" />
+        <geom name="exterior_57" type="mesh" mesh="exterior_57" mass="0" contype="0" conaffinity="0" group="2" rgba=".23 .30 .35 1" />
+        <geom name="exterior_58" type="mesh" mesh="exterior_58" mass="0" contype="0" conaffinity="0" group="2" rgba=".42 .48 .53 1" />
+        <geom name="exterior_59" type="mesh" mesh="exterior_59" mass="0" contype="0" conaffinity="0" group="2" rgba=".42 .48 .53 1" />
+        <geom name="exterior_60" type="mesh" mesh="exterior_60" mass="0" contype="0" conaffinity="0" group="2" rgba=".42 .48 .53 1" />
+        <geom name="exterior_61" type="mesh" mesh="exterior_61" mass="0" contype="0" conaffinity="0" group="2" rgba=".23 .30 .35 1" />
+      </body>
+      <geom name="cad_part_000_00" type="mesh" mesh="cad_part_000_00" mass="0" group="2" contype="0" conaffinity="0" rgba=".68 .72 .75 1" />
+      <geom name="cad_part_000_01" type="mesh" mesh="cad_part_000_01" mass="0" group="2" contype="0" conaffinity="0" rgba=".68 .72 .75 1" />
+      <geom name="cad_part_000_02" type="mesh" mesh="cad_part_000_02" mass="0" group="2" contype="0" conaffinity="0" rgba=".68 .72 .75 1" />
+      <geom name="cad_part_000_03" type="mesh" mesh="cad_part_000_03" mass="0" group="2" contype="0" conaffinity="0" rgba=".68 .72 .75 1" />
+      <geom name="cad_part_001_04" type="mesh" mesh="cad_part_001_04" mass="0" group="2" contype="0" conaffinity="0" rgba=".30 .34 .39 1" />
+      <geom name="cad_part_002_05" type="mesh" mesh="cad_part_002_05" mass="0" group="2" contype="0" conaffinity="0" rgba=".18 .23 .29 1" />
+      <geom name="cad_part_003_06" type="mesh" mesh="cad_part_003_06" mass="0" group="2" contype="0" conaffinity="0" rgba=".18 .23 .29 1" />
+      <geom name="cad_part_001_07" type="mesh" mesh="cad_part_001_07" mass="0" group="2" contype="0" conaffinity="0" rgba=".30 .34 .39 1" />
+      <geom name="cad_part_004_08" type="mesh" mesh="cad_part_004_08" mass="0" group="2" contype="0" conaffinity="0" rgba=".18 .23 .29 1" />
+      <geom name="cad_part_005_09" type="mesh" mesh="cad_part_005_09" mass="0" group="2" contype="0" conaffinity="0" rgba=".18 .23 .29 1" />
+      <geom name="cad_part_006_10" type="mesh" mesh="cad_part_006_10" mass="0" group="2" contype="0" conaffinity="0" rgba=".68 .72 .75 1" />
+      <geom name="cad_part_007_11" type="mesh" mesh="cad_part_007_11" mass="0" group="2" contype="0" conaffinity="0" rgba=".68 .72 .75 1" />
+      <geom name="cad_part_008_12" type="mesh" mesh="cad_part_008_12" mass="0" group="2" contype="0" conaffinity="0" rgba=".30 .34 .39 1" />
+      <geom name="cad_part_009_13" type="mesh" mesh="cad_part_009_13" mass="0" group="2" contype="0" conaffinity="0" rgba=".30 .34 .39 1" />
+      <geom name="cad_part_010_14" type="mesh" mesh="cad_part_010_14" mass="0" group="2" contype="0" conaffinity="0" rgba=".30 .34 .39 1" />
+      <geom name="cad_part_011_15" type="mesh" mesh="cad_part_011_15" mass="0" group="2" contype="0" conaffinity="0" rgba=".30 .34 .39 1" />
+      <geom name="cad_part_012_16" type="mesh" mesh="cad_part_012_16" mass="0" group="2" contype="0" conaffinity="0" rgba=".30 .34 .39 1" />
+      <geom name="cad_part_013_17" type="mesh" mesh="cad_part_013_17" mass="0" group="2" contype="0" conaffinity="0" rgba=".30 .34 .39 1" />
+      <geom name="cad_part_014_18" type="mesh" mesh="cad_part_014_18" mass="0" group="2" contype="0" conaffinity="0" rgba=".18 .23 .29 1" />
+      <geom name="cad_part_015_19" type="mesh" mesh="cad_part_015_19" mass="0" group="2" contype="0" conaffinity="0" rgba=".18 .23 .29 1" />
+      <geom name="cad_part_016_20" type="mesh" mesh="cad_part_016_20" mass="0" group="2" contype="0" conaffinity="0" rgba=".18 .23 .29 1" />
+      <geom name="cad_part_017_21" type="mesh" mesh="cad_part_017_21" mass="0" group="2" contype="0" conaffinity="0" rgba=".18 .23 .29 1" />
+      <geom name="cad_part_018_22" type="mesh" mesh="cad_part_018_22" mass="0" group="2" contype="0" conaffinity="0" rgba=".30 .34 .39 1" />
+      <geom name="cad_part_015_23" type="mesh" mesh="cad_part_015_23" mass="0" group="2" contype="0" conaffinity="0" rgba=".18 .23 .29 1" />
+      <geom name="cad_part_019_24" type="mesh" mesh="cad_part_019_24" mass="0" group="2" contype="0" conaffinity="0" rgba=".30 .34 .39 1" />
+      <geom name="cad_part_015_25" type="mesh" mesh="cad_part_015_25" mass="0" group="2" contype="0" conaffinity="0" rgba=".18 .23 .29 1" />
+      <geom name="cad_part_020_26" type="mesh" mesh="cad_part_020_26" mass="0" group="2" contype="0" conaffinity="0" rgba=".30 .34 .39 1" />
+      <geom name="cad_part_018_27" type="mesh" mesh="cad_part_018_27" mass="0" group="2" contype="0" conaffinity="0" rgba=".30 .34 .39 1" />
+      <geom name="cad_part_021_28" type="mesh" mesh="cad_part_021_28" mass="0" group="2" contype="0" conaffinity="0" rgba=".30 .34 .39 1" />
+      <geom name="cad_part_015_29" type="mesh" mesh="cad_part_015_29" mass="0" group="2" contype="0" conaffinity="0" rgba=".18 .23 .29 1" />
+      <geom name="cad_part_022_30" type="mesh" mesh="cad_part_022_30" mass="0" group="2" contype="0" conaffinity="0" rgba=".30 .34 .39 1" />
+      <geom name="cad_part_023_31" type="mesh" mesh="cad_part_023_31" mass="0" group="2" contype="0" conaffinity="0" rgba=".18 .23 .29 1" />
+    </body>
+  </worldbody>
+  <actuator>
+    <position name="steer_a" joint="steer_a" kp="150" kv="11" forcerange="-24 24" />
+    <position name="steer_b" joint="steer_b" kp="150" kv="11" forcerange="-24 24" />
+    <velocity name="swerve_a" joint="swerve_a" kv="2.3" forcerange="-12 12" />
+    <velocity name="swerve_b" joint="swerve_b" kv="2.3" forcerange="-12 12" />
+    <velocity name="omni_a" joint="omni_a" kv="2.3" forcerange="-12 12" />
+    <velocity name="omni_b" joint="omni_b" kv="2.3" forcerange="-12 12" />
+    <position name="large_yaw" joint="large_yaw" kp="90" kv="6" forcerange="-12 12" />
+    <position name="small_yaw" joint="small_yaw" kp="38" kv="3.5" forcerange="-8 8" />
+    <position name="pitch" joint="pitch" kp="22" kv="3" forcerange="-8 8" />
+    <position name="fold_roll" joint="fold_roll" kp="85" kv="9" forcerange="-18 18" />
+  </actuator>
+</mujoco>

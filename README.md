@@ -1,6 +1,6 @@
 # RM27 导航仿真（WSL / MuJoCo）
 
-打开 WSL 终端，运行：
+完成下文的[首次构建](#从源重建)后，在 WSL 终端运行：
 
 ```bash
 cd ~/rm_navigate_test && ./scripts/run.sh
@@ -68,10 +68,10 @@ cd ~/rm_navigate_test && ./scripts/run.sh spawn:=-2.45,6.92 yaw:=0.15 demo:=2.35
 
 ## 地图、车体和 ROS 接口
 
-- **场地**：使用本机已有的 `GROUND_RM27.glb`。它的 Open CASCADE 装配名 `00_RMUC20270001_ASM` 与用户提供的 `RMUC2027_V1.0.0.stp` 一致，尺寸为 28 × 16 m；文件指纹见 [assets/SOURCES.md](assets/SOURCES.md)。项目已经复制一份到 WSL。本地构建从该网格生成 MuJoCo 场地、8 cm 栅格、约 49 万点的二进制先验 PCD。glTF 的 `(x,y,z)` 转为 `(x,-z,y)`，场地、代价地图和先验点云共用这个坐标。测试使用的是该 RM27 场地。
+- **场地**：使用仓库内的 `assets/GROUND_RM27.glb`。它的 Open CASCADE 装配名 `00_RMUC20270001_ASM` 与 `RMUC2027_V1.0.0.stp` 一致，尺寸为 28 × 16 m；文件指纹见 [assets/SOURCES.md](assets/SOURCES.md)。构建时从该网格生成 MuJoCo 场地、8 cm 栅格和约 49 万点的二进制先验 PCD。glTF 的 `(x,y,z)` 转为 `(x,-z,y)`，场地、代价地图和先验点云共用这个坐标。
 - **底盘与云台**：保留全向运动学底盘，车身贴合地形高度和坡向。三维视图使用龟步 SolidWorks 总装的现有 CAD 导出，车架、舵轮、全向轮、云台、折叠臂和雷达随对应关节显示。仿真中的 yaw 和折叠关节有惯量、限幅和反馈；底盘和洞口采用几何联锁，不做整车接触动力学。
 - **雷达**：左右 MID-360 均按 CAD 位姿计算射线，参考 `rm_TMNT_sim`，让回波随云台、机械臂和相机遮挡变化。左侧独立给 Point-LIO，右侧在订阅点云显示时计算。两侧都使用当前关节姿态和实际网格，保持底盘原方形碰撞足迹。固定外参在 `config/robot.json`；左扫描按每批点的关节角变换到固定于底盘的虚拟 IMU 坐标。虚拟 IMU 默认位于自转中心，减少高速自转时偏心加速度对定位的影响。Point-LIO 用 200 Hz IMU 和带逐点时间的 10 Hz 扫描做运动补偿与里程计。
-- **定位**：使用北极熊 [pb2025_sentry_nav](https://github.com/SMBU-PolarBear-Robotics-Team/pb2025_sentry_nav) 固定提交中的原版 `point_lio` 和 `small_gicp_relocalization`。Point-LIO 输出 `odom → base_link` 所用的里程计及已配准扫描；small_gicp 提供对齐先验 PCD 的候选变换，桥接用近期注册扫描在重力对齐的坐标系内复核平移和偏航候选，再发布 `map → odom`。定位数据过期或对齐质量不足时停驶。仿真真值用于三维显示、几何联锁和评估，导航使用 `/base_pose`。
+- **定位**：使用从北极熊 [pb2025_sentry_nav](https://github.com/SMBU-PolarBear-Robotics-Team/pb2025_sentry_nav) 固定版本引入的 `point_lio` 和 `small_gicp_relocalization`，区分上游版本与本项目改动的说明见 [third_party/README.md](third_party/README.md)。Point-LIO 输出 `odom → base_link` 所用的里程计及已配准扫描；small_gicp 提供对齐先验 PCD 的候选变换，桥接用近期注册扫描在重力对齐的坐标系内复核平移和偏航候选，再发布 `map → odom`。定位数据过期或对齐质量不足时停驶。仿真真值用于三维显示、几何联锁和评估，导航使用 `/base_pose`。
 - **规划**：全局使用 ROS 2 Nav2 的 NavFn A*，局部使用 OSQP 求解 1.4 秒滚动预测，约束速度、加速度和足迹净空。平移速度按场地坐标规划，结合底盘实测转速及时更新车体坐标中的指令，使底盘能边自转边沿原路线行驶。局部轨迹不安全时会停车并尝试重规划。
 - **通行性**：沿垂直射线寻找有净空的支撑面，根据相邻格高差、坡度、缺失支撑和底盘膨胀生成代价。一般路面最大坡度 23°、最大格间高差 6 cm、垂直净空 34 cm、规划膨胀半径 40 cm。在左下及右上两段已知波浪路的范围内，格间高差上限为 6.5 cm；侧墙、落差、坡度和足迹净空仍照常检查。两段波浪路把场地主要分区连通。阈值和区域在 `config/robot.json` 中；坡度、高差和足迹配置会在启动时重新分类，修改净空或网格分辨率需重新生成场地资产。栅格是单层 2.5D，六个经官方图纸和网格复核的狗洞显式选择梁下地面；不在清单中的重叠地形仍按原净空规则选一层。狗洞的中心、轴线、引道和梁深在 `config/passages.json`，停靠与展开位置根据梁边和底盘尺寸计算。
 
@@ -104,20 +104,23 @@ ros2 topic echo /navigation_status
 
 ## 从源重建
 
-本机环境已部署。另一台 Ubuntu 22.04 / ROS 2 Humble WSL 若要复现，先安装缺失依赖：
+在 Ubuntu 22.04 或 WSL Ubuntu 22.04 中安装 [ROS 2 Humble](https://docs.ros.org/en/humble/Installation/Ubuntu-Install-Debs.html) 后，从仓库根目录执行：
 
 ```bash
-sudo apt install python3-venv python3-pyqt5 python3-colcon-common-extensions \
-  git build-essential cmake libgl1 libglfw3 libpcl-dev libgoogle-glog-dev \
-  ros-humble-pcl-ros ros-humble-nav2-planner ros-humble-nav2-navfn-planner \
-  ros-humble-nav2-lifecycle-manager
+sudo apt install python3-dev python3-venv python3-pyqt5 python3-colcon-common-extensions \
+  build-essential cmake libgl1 libglfw3 libeigen3-dev libpcl-dev libgoogle-glog-dev \
+  ros-humble-ament-cmake-auto ros-humble-rosidl-default-generators \
+  ros-humble-rclcpp-components ros-humble-tf2-eigen ros-humble-pcl-ros \
+  ros-humble-nav2-planner ros-humble-nav2-navfn-planner ros-humble-nav2-lifecycle-manager
 python3 -m venv --system-site-packages .venv
 .venv/bin/python -m pip install -r requirements.txt
 ./scripts/build_ros.sh
 ./scripts/run.sh
 ```
 
-`build_ros.sh` 只构建需要的北极熊包及其固定版本依赖。RM27 GLB、龟步网格和模型配置已随本地 Git 保存。首次启动从仓库里的 GLB 生成栅格和先验点云，之后直接复用。可运行 `./scripts/import_rm27.sh` 手动重建，也可以把同版本 GLB 的路径作为参数更新地图。仅在更新龟步模型时，用 `.venv/bin/python scripts/import_guibu.py /path/to/robot_passage_sim` 导入新的网格和配置。栅格、先验点云和编译产物不进 Git。
+`build_ros.sh` 从仓库内的 [third_party/](third_party/README.md) 构建 ROS 依赖，首次构建不用下载其他 Git 仓库，也不需要 Livox SDK。上面的 apt 和 pip 安装仍需要软件源。此前用旧版脚本编译过的工作区，更新后执行一次 `./scripts/build_ros.sh`。可选的 RViz 入口 `rviz:=true` 需要安装 `ros-humble-rviz2`。
+
+首次启动会从仓库内的 GLB 生成场地网格、栅格、先验 PCD 和过洞几何。用 `./scripts/import_rm27.sh` 手动重建场地，或传入替换用的 GLB 路径。用 `.venv/bin/python scripts/import_guibu.py` 从仓库内的 MJCF 和 STL 重建龟步；也可显式传入另一个 MJCF 文件，或含 `passage.xml` 的目录来更新模型。生成的场地数据、原始 CAD 文件、运行日志、编译产物和编辑器缓存不进 Git。
 
 若要在 WSL 中尝试用 Open CASCADE 从 STEP 重导，可在已有虚拟环境中运行 `.venv/bin/python -m pip install cadquery-ocp==7.8.1.1.post1`，再运行 `.venv/bin/python scripts/step_to_glb.py /path/to/RMUC2027_V1.0.0.stp /path/to/new_rm27.glb`。此工具的单位与轴向转换经过小型 CAD 验证；本次没有完成 653 MB 原场地的重新网格化。工作区已有用于验收的 RM27 GLB，可以独立启动，重导资产需要重新跑验收脚本。
 
@@ -152,15 +155,15 @@ rm_navigate_test/
 ├── config/            5 个参数文件（robot.json / point_lio.yaml / nav2.yaml / passages.json / rm27.rviz）
 ├── launch/            1 个文件，唯一的进程编排入口
 ├── scripts/           启动、构建、烤地图、验收
-├── assets/            场地 GLB + 由它生成的 4 个中间件
-├── upstream/          北极熊原版整包（.gitignore 掉了，可随时重下）
+├── assets/            场地和龟步源资产；运行时在此生成场地图和先验
+├── third_party/       固定版本的 Point-LIO、small_gicp 和 Livox 消息源码
 ├── build/ install/ log/   colcon 产物，可删，重跑 build_ros.sh 就回来
 ├── artifacts/runs/    验收产生的 CSV 和 log
 ├── tests/             2 个单元测试（gimbal / terrain）
 └── .venv/             Python 虚拟环境
 ```
 
-`gitignore` 里排除了 `upstream/ build/ install/ log/ artifacts/runs/` 和四个生成资产。换句话说，**作者认为可交付的只有 `rm_nav`、`config`、`launch`、`scripts` 和两个模型文件**，其余都是可以重新生成或下载的东西。
+`gitignore` 排除旧版 `upstream/` 下载目录、编译产物、日志和生成的场地文件。`third_party/` 和 `assets/` 中的源资产随仓库分发。
 
 ## 二、`rm_nav/` 的 16 个文件，分五组
 
@@ -193,8 +196,8 @@ rm_navigate_test/
 |---|---|---|
 | 编译并运行 | `point_lio` | 唯一的里程计来源 |
 | 编译并运行 | `small_gicp_relocalization` | 只输出候选 TF `map → gicp_candidate` |
-| 编译，只用消息 | `livox_ros_driver2` | 仅 `import CustomMsg`；**驱动节点根本没启动** |
-| 源码内嵌 | `koide3/small_gicp` | `build_ros.sh` 用 FetchContent 编进去 |
+| 编译，仅消息 | `livox_ros_driver2` | 仿真和 Point-LIO 共用两个消息类型 |
+| 源码内嵌 | `koide3/small_gicp` | 编译重定位节点时由 CMake 构建 |
 | 来自 apt | `nav2_planner` / `nav2_navfn_planner` | 这是 ROS 官方的，**不是**北极熊的 |
 | 没编译没运行 | 其余 11 个 | `fake_vel_transform`、`terrain_analysis(_ext)`、`loam_interface`、`sensor_scan_generation`、`pb_nav2_plugins`、`pb_omni_pid_pursuit_controller`、`pb_teleop_twist_joy`、`pointcloud_to_laserscan`、`pb2025_nav_bringup`、`ign_sim_pointcloud_tool` |
 
@@ -226,7 +229,7 @@ rm_navigate_test/
 
 ## 六、两个容易踩的认知坑
 
-1. **`upstream/` 别去读。** 15 个包里 12 个根本没编译，读了浪费时间。要读就读 `point_lio` 的 `laserMapping.cpp` 和 `small_gicp_relocalization` 那一个节点。
+1. **定位源码在 `third_party/`。** 查里程计可从 `point_lio/src/laserMapping.cpp` 入手，查先验配准可看 `small_gicp_relocalization` 节点。
 2. **改完怎么知道没改坏。** 四个验收脚本是分层的：`tests/` 单元测试 → `scripts/verify.py`（上坡/绕行/波浪路）→ `verify_passages.py`（六个狗洞）→ `verify_relocalization.py`（盲重定位）。它们跑在隔离 ROS 域里，只看 `artifacts/runs/*.csv` 的到点误差和足迹越界。
 
 补一句和你之前看的 `TMNT_sim` 的区别：那个是**传感器仿真器**（没云台 pitch、没装甲、没协议），这个 `rm_navigate_test` 是**导航闭环验证器**（有完整 Point-LIO + GICP + Nav2 + MPC，但没有自瞄所需的相机和装甲）。两者都出自同一套 MuJoCo 思路，但目标完全不同——别把它们当成一个东西。
