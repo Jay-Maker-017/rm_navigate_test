@@ -13,7 +13,7 @@ import numpy as np
 import rclpy
 from action_msgs.msg import GoalStatus
 from builtin_interfaces.msg import Time as TimeMsg
-from geometry_msgs.msg import (PointStamped, PoseStamped, PoseWithCovarianceStamped,
+from geometry_msgs.msg import (PointStamped, PoseArray, PoseStamped, PoseWithCovarianceStamped,
                                TransformStamped, Twist)
 from livox_ros_driver2.msg import CustomMsg, CustomPoint
 from nav2_msgs.action import ComputePathToPose
@@ -25,7 +25,7 @@ from rclpy.qos import QoSDurabilityPolicy, QoSProfile
 from rclpy.time import Time
 from rosgraph_msgs.msg import Clock as ClockMsg
 from scipy.spatial import cKDTree
-from scipy.spatial.transform import Rotation
+from scipy.spatial.transform import Rotation, Slerp
 from sensor_msgs.msg import Imu, JointState, PointCloud2, PointField
 from std_msgs.msg import String
 from tf2_ros import (Buffer, StaticTransformBroadcaster, TransformBroadcaster,
@@ -34,11 +34,13 @@ from tf2_ros import (Buffer, StaticTransformBroadcaster, TransformBroadcaster,
 from .common import ASSETS, ROOT, LIDAR, LIDAR_POS, LIDAR_ROT, ROBOT, planar, rigid
 from .gimbal import CHASSIS_SPIN_RATE, GROUND_SPIN_RATE, PIVOT, platform_in_base, wrap
 from .mpc import OmniMPC, Route
+from .obstacle_robots import NAMES
+from .obstacles import Obstacles
 from .passages import Crossing, split_route
 from .prior_alignment import PriorAlignment
 from .recovery import FieldSearch, SpinScan
 from .sim import DT, Sim
-from .terrain import Terrain
+from .terrain import PlanningGrid, Terrain
 
 STATIC = QoSProfile(depth=1, durability=QoSDurabilityPolicy.TRANSIENT_LOCAL)
 
@@ -105,11 +107,13 @@ class Bridge(Node):
         super().__init__("rm27_bridge")
         self.map = Terrain()
         self.sim = Sim(self.map, np.array(args.spawn), args.yaw, args.gimbal_spin,
-                       centered_imu=args.centered_imu or args.relocalize_demo, markers=args.recovery_markers)
+                       centered_imu=args.centered_imu or args.relocalize_demo, markers=args.recovery_markers,
+                       obstacle_spawns=args.obstacle_spawns, avoid=not args.no_dynamic_avoidance)
         self.mpc = OmniMPC(self.map)
         self.command = np.zeros(3)
         self.drive_yaw = args.yaw
         self.yaw_motion = deque([(self.sim.ns, 0.)], maxlen=121)
+        self.attitude_motion = deque([(self.sim.ns, np.eye(3))], maxlen=121)
         self.chassis_spin = args.chassis_spin
         self.bump_on_passage = args.gimbal_bump_at is None
         self.bump_at = math.inf if self.bump_on_passage else args.gimbal_bump_at
@@ -125,6 +129,17 @@ class Bridge(Node):
         self.generation = 0
         self.retries = 0
         self.mpc_fail = 0
+        self.plan_after = self.plan_deadline = 0.
+        self.blocked_since = None
+        self.blocked_gates = {}
+        self.passage_attempts = {}
+        self.phase_watch = None
+        self.escape = self.escape_route = None
+        self.escape_attempts = 0
+        self.escape_retry = 0.
+        self.trapped_blocked = False
+        self.motion_watch = None
+        self.right_scan = None
         self.odom = None
         self.xy_track = None
         self.localized = False
@@ -138,6 +153,8 @@ class Bridge(Node):
         self.estimate = None
         raw = args.prior.read_bytes().split(b"DATA binary\n", 1)[1]
         self.prior = cKDTree(np.frombuffer(raw, dtype="<f4").reshape(-1, 3))
+        self.obstacles = Obstacles(self.map, self.prior)
+        self.planning_grid = PlanningGrid(self.map, self.map.cost)
         self.alignment = PriorAlignment(self.prior)
         self.align_ns = 0
         self.reloc_mode = args.relocalize_demo
@@ -162,6 +179,14 @@ class Bridge(Node):
         self.visibility_pub = self.create_publisher(PointCloud2, "/sim/lidar_visibility", 2)
         self.aligned_pub = self.create_publisher(PointCloud2, "/localized_scan", 2)
         self.cost_pub = self.create_publisher(OccupancyGrid, "/map", STATIC)
+        self.planning_pub = self.create_publisher(OccupancyGrid, "/planning_map", STATIC)
+        self.right_pub = self.create_publisher(PointCloud2, "/obstacles/right_scan", 2)
+        self.residual_pub = self.create_publisher(PointCloud2, "/obstacles/residuals", 2)
+        self.track_pub = self.create_publisher(PointCloud2, "/obstacles/tracks", 2)
+        self.actors_pub = self.create_publisher(PoseArray, "/sim/obstacle_robots", STATIC)
+        for name in self.sim.obstacles.actors:
+            self.create_subscription(Twist, f"/sim/{name}/cmd_vel",
+                                     lambda msg, n=name: self.on_actor_command(n, msg), 2)
         self.pose_pub = self.create_publisher(PoseStamped, "/base_pose", 10)
         self.truth_pub = self.create_publisher(PoseStamped, "/sim/ground_truth", 10)
         self.route_pub = self.create_publisher(PathMsg, "/global_path", STATIC)
@@ -192,7 +217,8 @@ class Bridge(Node):
             tf_msg("large_yaw", LIDAR["frame"], rigid(LIDAR_ROT, LIDAR_POS-PIVOT), stamp(self.sim.ns)),
             tf_msg("base_link", "imu", rigid(np.eye(3), self.sim.imu_offset), stamp(self.sim.ns)),
         ])
-        self.publish_grid()
+        self.publish_grid(self.cost_pub, self.map.cost)
+        self.publish_grid(self.planning_pub, self.planning_grid.cost)
         self.say("RELOCALIZING_GLOBAL" if self.reloc_mode else "LOCALIZING")
         self.file = None
         if args.csv:
@@ -203,7 +229,9 @@ class Bridge(Node):
                                   "error_xy", "status", "scan_median", "scan_inliers", "guard_stops",
                                   "chassis_yaw", "gimbal_yaw", "gimbal_rate", "roll", "tuck",
                                   "interlock_holds", "passage", "chassis_rate", "gimbal_ground_rate",
-                                  "est_yaw", "gimbal_locked", "teleport_epoch"])
+                                  "est_yaw", "gimbal_locked", "teleport_epoch",
+                                  "obstacle_tracks", "actor_guard_stops", "hero1_x", "hero1_y",
+                                  "infantry3_x", "infantry3_y"])
         self.steady = Clock(clock_type=ClockType.STEADY_TIME)
         self.create_timer(DT, self.tick, clock=self.steady)
 
@@ -213,15 +241,62 @@ class Bridge(Node):
             self.status_pub.publish(String(data=state))
             self.get_logger().info(state)
 
-    def publish_grid(self):
+    @property
+    def now(self):
+        return self.sim.ns*1e-9
+
+    def on_actor_command(self, name, msg):
+        self.sim.obstacles.set_command(name, msg.linear.x, msg.linear.y, msg.angular.z, self.now)
+
+    def publish_grid(self, publisher, cost):
         msg = OccupancyGrid()
-        msg.header.frame_id = "map"
+        msg.header.frame_id, msg.header.stamp = "map", stamp(self.sim.ns)
         msg.info.resolution = self.map.res
         msg.info.width, msg.info.height = self.map.nx, self.map.ny
         fill(msg.info.origin.position, [*self.map.origin, 0.])
         msg.info.origin.orientation.w = 1.
-        msg.data = array.array("b", self.map.cost.ravel().tobytes())
-        self.cost_pub.publish(msg)
+        msg.data = array.array("b", cost.ravel().tobytes())
+        publisher.publish(msg)
+
+    def update_obstacles(self, scan):
+        if not self.sim.avoid:
+            return
+        now = stamp(self.sim.ns)
+        if self.estimate is None:
+            self.obstacles.reset()
+            xyz = np.empty((0, 3))
+        else:
+            estimate = self.estimate
+            xyz = np.empty((0, 3))
+            if len(scan.right_ns):
+                times, rotations = zip(*self.attitude_motion)
+                odom_ns, odom_pose = self.odom
+                # Deskew pitch and roll too: the spinning chassis changes tilt
+                # quickly at the ramp transitions and on the wave road.
+                query_ns, inverse = np.unique(np.r_[odom_ns, scan.right_ns], return_inverse=True)
+                relative = Slerp(times, Rotation.from_matrix(rotations))(
+                    np.clip(query_ns, times[0], times[-1])).as_matrix()[inverse]
+                anchor = (self.alignment.previous @ odom_pose)[:3, :3] @ relative[0].T
+                xyz = np.einsum("nij,nj->ni", relative[1:], scan.right_base) @ anchor.T
+                xyz += estimate[:3, 3]
+                if self.xy_track is not None:
+                    xyz[:, :2] -= ((self.sim.ns-scan.right_ns)*1e-9)[:, None]*self.xy_track[2]
+            self.obstacles.update(xyz, estimate[:2, 3], self.now, min(.065, .6*self.score[0]))
+        if self.right_pub.get_subscription_count():
+            self.right_pub.publish(cloud_msg(xyz, "map", now))
+        if self.residual_pub.get_subscription_count():
+            self.residual_pub.publish(cloud_msg(self.obstacles.points, "map", now))
+        if self.track_pub.get_subscription_count():
+            rows = np.array([[*self.obstacles.centers(t, 0.), self.map.ground(t.xy)[0]+.20,
+                              t.radius, *t.velocity] for t in self.obstacles.tracks]).reshape(-1, 6)
+            self.track_pub.publish(cloud_msg(rows, "map", now, ("radius", "vx", "vy")))
+
+    def update_planning_grid(self):
+        self.blocked_gates = {name: until for name, until in self.blocked_gates.items() if until > self.now}
+        cost = self.obstacles.planning_cost(p for p in self.map.passages if p.name in self.blocked_gates)
+        if not np.array_equal(cost, self.planning_grid.cost):
+            self.planning_grid = PlanningGrid(self.map, cost)
+            self.publish_grid(self.planning_pub, cost)
 
     def publish_path(self, publisher, points):
         p = PathMsg()
@@ -283,7 +358,8 @@ class Bridge(Node):
         except ValueError:
             return
         if (not np.isfinite(target).all() or not self.map.navigable(target)
-                or self.map.in_low_lane(target) or self.map.road_wall_margin(target, yaw) < .06):
+                or self.map.in_low_lane(target) or self.map.road_wall_margin(target, yaw) < .06
+                or not self.sim.obstacles.ego_clear(target)):
             self.get_logger().warning("Teleport requires an open blue cell outside the passages")
             self.jump_pub.publish(PoseStamped(header=msg.header))
             return
@@ -293,12 +369,18 @@ class Bridge(Node):
         self.command[2] = self.chassis_spin
         self.yaw_motion.clear()
         self.yaw_motion.append((self.sim.ns, 0.))
+        self.attitude_motion.clear()
+        self.attitude_motion.append((self.sim.ns, np.eye(3)))
+        self.right_scan = None
         self.drive_yaw = yaw
         self.localized = False
         self.estimate = self.odom = self.xy_track = self.scan_xyz = self.scan_msg = None
         self.scan_ns = self.align_ns = self.last_recovery_scan = 0
         self.recent_scans.clear()
         self.alignment.previous = None
+        self.obstacles.reset()
+        self.blocked_gates.clear()
+        self.update_planning_grid()
         self.odom_level = np.eye(4)
         self.recovery_anchor = None
         self.score = (math.inf, 0.)
@@ -380,6 +462,8 @@ class Bridge(Node):
         self.align_ns = 0
         self.recent_scans.clear()
         self.xy_track = None
+        self.obstacles.reset()
+        self.update_planning_grid()
         msg.pose.pose.position.z = float(self.map.ground(xy)[0] + ROBOT["base_z_above_ground"])
         self.seed_pub.publish(msg)
         self.say("RELOCALIZING")
@@ -396,6 +480,10 @@ class Bridge(Node):
         self.legs.clear()
         self.pending = None
         self.waiting_path = False
+        self.plan_after = self.plan_deadline = 0.
+        self.blocked_since = None
+        self.motion_watch = None
+        self.passage_attempts.clear()
         self.command[:] = 0.
         self.mpc.reset()
         self.publish_path(self.route_pub, [])
@@ -415,6 +503,9 @@ class Bridge(Node):
             return
         if self.crossing is not None:
             self.pending = xy
+            if self.phase == "trapped":
+                self.escape_attempts = 0
+                self.escape_retry = self.now
             self.get_logger().info("New goal queued until the vehicle has cleared the passage")
             return
         self.clear_goal()
@@ -425,7 +516,8 @@ class Bridge(Node):
         self.request_plan()
 
     def request_plan(self):
-        if self.goal is None or not self.localized or self.estimate is None or self.waiting_path:
+        if (self.goal is None or not self.localized or self.estimate is None
+                or self.waiting_path or self.now < self.plan_after):
             return
         if not self.client.server_is_ready():
             return
@@ -440,12 +532,16 @@ class Bridge(Node):
             self.clear_goal()
             self.say("GOAL_UNREACHABLE")
             return
+        if not self.planning_grid.navigable(self.goal):
+            self.defer_plan()
+            return
         req = ComputePathToPose.Goal()
         now = stamp(self.sim.ns)
         req.start = pose_msg([*start, 0.], np.eye(3), now)
         req.goal = pose_msg([*self.goal, 0.], np.eye(3), now)
         req.planner_id, req.use_start = "GridBased", True
         self.waiting_path = True
+        self.plan_deadline = self.now+4.
         token = self.generation
         self.client.send_goal_async(req).add_done_callback(lambda f: self.on_goal_handle(f, token))
         self.say("PLANNING")
@@ -463,8 +559,40 @@ class Bridge(Node):
 
     def plan_failed(self, reason):
         self.get_logger().warning(reason)
+        if self.blocked_since is not None or self.obstacles.tracks or self.blocked_gates:
+            self.defer_plan()
+            return
         self.clear_goal()
         self.say("NO_PATH")
+
+    def defer_plan(self):
+        self.waiting_path = False
+        self.command[:] = 0.
+        if self.blocked_since is None:
+            self.blocked_since = self.now
+        if self.now-self.blocked_since > 32.:
+            self.clear_goal()
+            self.say("DYNAMIC_NO_PATH")
+        else:
+            self.plan_after = self.now+.85
+            self.say("WAITING_FOR_ROUTE")
+
+    def replan(self, dynamic=False):
+        self.generation += 1
+        self.waiting_path = False
+        self.route = None
+        self.legs.clear()
+        self.command[:] = 0.
+        self.mpc.reset()
+        self.mpc_fail = 0
+        self.motion_watch = None
+        self.publish_path(self.route_pub, [])
+        self.publish_path(self.pred_pub, [])
+        if dynamic and self.blocked_since is None:
+            self.blocked_since = self.now
+        # Let Nav2 ingest the full map snapshot before requesting a route.
+        self.plan_after = self.now+.25
+        self.say("REPLANNING")
 
     def on_path(self, future, token):
         if token != self.generation:
@@ -479,8 +607,19 @@ class Bridge(Node):
             self.plan_failed("Nav2 did not reach the requested goal")
             return
         try:
-            legs = split_route(np.vstack((self.estimate[:2, 3], points, self.goal)), self.map)
-            self.legs = deque(item if isinstance(item, Crossing) else Route(item, self.map) for item in legs)
+            # NavFn can clear its start cell if the vehicle is already in the
+            # inflated margin. Keep the static start valid for local escape.
+            map_cost = self.planning_grid.cost.copy()
+            start_cell = self.map.cell(self.estimate[:2, 3])
+            if self.map.inside(*start_cell):
+                c, r = start_cell
+                map_cost[r, c] = self.map.cost[r, c]
+            grid = PlanningGrid(self.map, map_cost)
+            legs = split_route(np.vstack((self.estimate[:2, 3], points, self.goal)), grid)
+            for item in legs:
+                if isinstance(item, Crossing) and not grid.segment(item.entry, item.exit):
+                    raise ValueError(f"Passage route obstructed: {item.passage.name}")
+            self.legs = deque(item if isinstance(item, Crossing) else Route(item, grid) for item in legs)
             display_path = np.vstack([item.points if isinstance(item, Route) else
                                       [item.entry, item.fold_point, item.exit] for item in self.legs])
             self.route = self.legs.popleft()
@@ -580,16 +719,31 @@ class Bridge(Node):
         return corrected
 
     def track(self, xy, cruise=.70):
-        v, prediction = self.mpc.command(self.route, xy, cruise=cruise)
+        if self.crossing is None:
+            cruise = min(cruise, self.obstacles.cruise_limit(xy))
+        v, prediction = self.mpc.command(self.route, xy, cruise=cruise, obstacles=self.obstacles)
         self.command[:2] = v
         if np.linalg.norm(v) > .005:
             self.recovery_anchor = None
         self.publish_path(self.pred_pub, prediction if prediction is not None else [])
         return prediction is not None
 
+    def yield_in_open_space(self, xy):
+        velocity = self.xy_track[2] if self.xy_track is not None else np.zeros(2)
+        result = self.obstacles.yield_trajectory(xy, velocity)
+        if result is None:
+            return False
+        v, prediction = result
+        self.command[:2], self.command[2] = v, self.chassis_spin
+        self.mpc.last = v
+        self.publish_path(self.pred_pub, prediction)
+        self.say("DYNAMIC_YIELD")
+        return True
+
     def finish_passage(self):
         self.get_logger().info(f"Passage completed: {self.crossing.passage.name}")
         self.crossing = self.phase = self.crossing_heading = None
+        self.phase_watch = self.motion_watch = None
         self.route = self.legs.popleft()
         if self.pending is not None:
             xy, self.pending = self.pending, None
@@ -602,6 +756,126 @@ class Bridge(Node):
         self.say("PASSAGE_HOME")
 
     def update_passage(self, xy, yaw):
+        crossing = self.crossing
+        if self.phase in ("retreat", "trapped", "abort_unfold"):
+            self.update_escape(xy, yaw)
+            return
+        phase = self.phase
+        progress = crossing.progress(xy)
+        timed_motion = phase in ("approach", "cross", "unfold", "depart")
+        limit = 1.75 if timed_motion else 3.2
+        if self.phase_watch is None or self.phase_watch[0] != phase:
+            self.phase_watch = (phase, progress, self.now)
+        elif timed_motion and progress > self.phase_watch[1]+.065:
+            self.phase_watch = (phase, progress, self.now)
+        blocked_ahead = (phase in ("align", "approach", "home", "fold")
+                         and self.obstacles.blocks_lane(crossing.fold_point, crossing.exit))
+        if blocked_ahead:
+            self.command[:] = 0.
+            self.mpc.reset()
+            self.publish_path(self.pred_pub, [])
+            self.say("PASSAGE_BLOCKED")
+        else:
+            self.run_passage(xy, yaw)
+        if self.phase == phase and self.now-self.phase_watch[2] >= limit:
+            self.begin_escape(xy, forward=progress > crossing.release_distance)
+
+    def begin_escape(self, xy, forward=False):
+        crossing = self.crossing
+        self.command[:] = 0.
+        self.mpc.reset()
+        self.publish_path(self.pred_pub, [])
+        self.escape_attempts += 1
+        self.escape = crossing if forward else Crossing(crossing.passage, -crossing.direction)
+        goal = crossing.exit if forward else crossing.entry
+        self.escape_route = Route(np.array([xy, goal]), self.map, simplify=False)
+        self.phase_watch = ("retreat", self.escape.progress(xy), self.now)
+        self.phase = "retreat"
+        self.sim.active_passage = crossing.passage
+        self.get_logger().info(f"Recovering from {crossing.passage.name}: {'exit' if forward else 'back to entry'}")
+        self.say("PASSAGE_RETREAT")
+
+    def update_escape(self, xy, yaw):
+        crossing = self.crossing
+        gate = crossing.passage
+        self.command[:] = 0.
+        if self.phase == "abort_unfold":
+            if (abs(self.sim.joints[1][0]) < math.radians(3.)
+                    and abs(self.sim.joints[2][0]) < math.radians(3.)):
+                self.sim.lock_gimbal = False
+                self.crossing = self.phase = self.crossing_heading = self.escape = self.escape_route = None
+                self.phase_watch = None
+                count = self.passage_attempts.get(gate.name, 0)+1
+                self.passage_attempts[gate.name] = count
+                self.blocked_gates[gate.name] = self.now + min(18., 7.+3.*(count-1))
+                pending, self.pending = self.pending, None
+                if pending is not None:
+                    self.set_goal("map", pending)
+                elif count >= 3:
+                    self.clear_goal()
+                    self.say("PASSAGE_NO_ROUTE")
+                else:
+                    self.replan(dynamic=True)
+            elif self.now-self.escape_retry > 3.:
+                self.say("PASSAGE_GIMBAL_FAULT")
+            return
+
+        if self.phase == "trapped":
+            self.say("PASSAGE_TRAPPED")
+            if self.now < self.escape_retry:
+                return
+            self.escape_retry = self.now+1.
+            # A collision-free way out must be visible before retrying. Each
+            # try is bounded even if a mechanical interlock is holding the car.
+            options = (crossing.entry, crossing.exit)
+            blocked = [self.obstacles.blocks_lane(xy, target) for target in options]
+            if self.trapped_blocked and not all(blocked):
+                self.escape_attempts = 0
+            self.trapped_blocked = all(blocked)
+            for forward, occupied in enumerate(blocked):
+                if self.escape_attempts < 4 and not occupied:
+                    self.begin_escape(xy, forward=forward)
+                    break
+            return
+
+        progress = self.escape.progress(xy)
+        if self.phase_watch is None:
+            self.phase_watch = ("retreat", progress, self.now)
+        heading_error = wrap(self.crossing_heading-yaw)
+        self.command[2] = np.clip(4.*heading_error, -1.8, 1.8)
+        goal = self.escape_route.points[-1]
+        stopped = np.linalg.norm(self.sim.v[:2]) < .08
+        if ((np.linalg.norm(goal-xy) < .13 or progress >= self.escape.progress(goal))
+                and self.sim.can_unfold(self.escape)):
+            if stopped:
+                self.command[2] = 0.
+                self.sim.active_passage = None
+                self.sim.fold_gimbal = False
+                self.phase = "abort_unfold"
+                self.escape_retry = self.now
+                self.say("PASSAGE_CLEARING")
+            return
+        # Maintain both the latched yaw and the folded geometry until the
+        # independent simulator interlock confirms the whole chassis is clear.
+        needs_fold = not self.sim.can_unfold(self.escape)
+        if needs_fold:
+            self.sim.lock_gimbal = self.sim.fold_gimbal = True
+        if (not needs_fold or gate.ready(self.sim.joints)) and abs(heading_error) <= math.radians(5.):
+            v, prediction = self.mpc.command(self.escape_route, xy, cruise=.28, obstacles=self.obstacles)
+            self.command[:2] = v
+            self.publish_path(self.pred_pub, prediction if prediction is not None else [])
+        if progress > self.phase_watch[1]+.06:
+            self.phase_watch = ("retreat", progress, self.now)
+        elif self.now-self.phase_watch[2] > 3.1:
+            self.phase = "trapped"
+            self.escape_retry = self.now+.6
+            self.trapped_blocked = False
+            self.command[:] = 0.
+            self.mpc.reset()
+            self.publish_path(self.pred_pub, [])
+            self.say("PASSAGE_TRAPPED")
+
+    def run_passage(self, xy, yaw):
         crossing = self.crossing
         gate = crossing.passage
         joints = self.sim.joints
@@ -676,15 +950,19 @@ class Bridge(Node):
             else:
                 self.track(xy, cruise=.52)
 
-    def update_navigation(self):
+    def update_navigation(self, scan):
         was_localized = self.localized
         self.estimate = self.locate()
+        if scan is not None:
+            self.update_obstacles(scan)
+        self.update_planning_grid()
         now = stamp(self.sim.ns)
         if self.estimate is None:
             self.command[:] = 0.
             if self.status == "RELOCALIZING_GLOBAL":
                 self.command[2] = self.chassis_spin
             self.mpc.reset()
+            self.phase_watch = None
             if was_localized:
                 self.say("LOCALIZATION_LOST")
         else:
@@ -702,7 +980,13 @@ class Bridge(Node):
                 self.set_goal("map", demo)
             elif self.goal is not None and self.route is None:
                 self.command[:] = 0.
-                self.request_plan()
+                if self.waiting_path and self.now > self.plan_deadline:
+                    self.generation += 1
+                    self.plan_failed("Nav2 planning request timed out")
+                if self.goal is not None and not self.waiting_path and self.yield_in_open_space(xy):
+                    self.plan_after = max(self.plan_after, self.now+.25)
+                else:
+                    self.request_plan()
             elif self.route is not None:
                 leg_target = self.route.points[-1]
                 has_crossing = bool(self.legs)
@@ -712,6 +996,8 @@ class Bridge(Node):
                         self.crossing = self.legs.popleft()
                         self.crossing_heading = self.crossing.nearest_heading(yaw)
                         self.phase = "align"
+                        self.phase_watch = None
+                        self.escape_attempts = 0
                         self.command[:] = 0.
                         self.mpc.reset()
                         self.get_logger().info(f"Preparing passage: {self.crossing.passage.name}")
@@ -722,23 +1008,34 @@ class Bridge(Node):
                         self.say("ARRIVED")
                 else:
                     self.command[2] = self.chassis_spin
+                    if self.motion_watch is None or np.linalg.norm(xy-self.motion_watch[0]) > .09:
+                        if self.motion_watch is not None:
+                            self.blocked_since = None
+                        self.motion_watch = (xy.copy(), self.now)
+                    stalled = self.now-self.motion_watch[1] > 2.35
                     if self.track(xy):
                         self.mpc_fail = 0
                         self.say("TRACKING_MPC")
+                    elif self.yield_in_open_space(xy):
+                        self.mpc_fail = 0
+                        self.motion_watch = (xy.copy(), self.now)
+                        stalled = False
                     else:
-                        self.command[2] = 0.
                         self.mpc_fail += 1
-                        self.say("MPC_HOLD")
-                        if self.mpc_fail >= 10:
-                            if self.retries < 2:
-                                self.route = None
-                                self.legs.clear()
-                                self.retries += 1
-                                self.mpc_fail = 0
-                                self.request_plan()
-                            else:
+                        self.say("DYNAMIC_HOLD" if self.obstacles.tracks else "MPC_HOLD")
+                    if self.mpc_fail >= 7 or stalled:
+                        if self.obstacles.tracks or self.blocked_since is not None:
+                            if self.blocked_since is not None and self.now-self.blocked_since > 32.:
                                 self.clear_goal()
-                                self.say("MPC_NO_SAFE_TRAJECTORY")
+                                self.say("DYNAMIC_NO_PATH")
+                            else:
+                                self.replan(dynamic=True)
+                        elif self.retries < 2:
+                            self.retries += 1
+                            self.replan()
+                        else:
+                            self.clear_goal()
+                            self.say("MPC_NO_SAFE_TRAJECTORY")
             elif self.goal is None:
                 self.command[:] = (0., 0., self.chassis_spin)
         if self.file:
@@ -750,7 +1047,10 @@ class Bridge(Node):
                                   self.crossing.passage.name if self.crossing is not None else "",
                                   self.sim.v[2], self.sim.gimbal_ground_rate,
                                   self.drive_yaw if self.estimate is not None else math.nan,
-                                  int(self.sim.lock_gimbal), self.test_epoch])
+                                  int(self.sim.lock_gimbal), self.test_epoch, len(self.obstacles.tracks),
+                                  self.sim.actor_stops, *(v for name in NAMES for v in
+                                      (self.sim.obstacles.actors[name].xy if name in self.sim.obstacles.actors
+                                       else (math.nan, math.nan)))])
 
     def publish_pose_and_joints(self, now):
         self.truth_pub.publish(pose_msg(self.sim.data.mocap_pos[0], self.sim.rot, now))
@@ -761,6 +1061,16 @@ class Bridge(Node):
         joints.position = list(pos)
         joints.velocity = list(rates)
         self.joints_pub.publish(joints)
+        if self.sim.obstacles.actors and self.actors_pub.get_subscription_count():
+            msg = PoseArray()
+            msg.header.frame_id, msg.header.stamp = "map", now
+            for name in NAMES:
+                actor = self.sim.obstacles.actors.get(name)
+                # A disabled actor is below the field. Array order stays fixed.
+                xyz = self.sim.data.mocap_pos[actor.mocap] if actor else (0., 0., -10.)
+                r = self.sim.data.xmat[actor.body].reshape(3, 3) if actor else np.eye(3)
+                msg.poses.append(pose_msg(xyz, r, now).pose)
+            self.actors_pub.publish(msg)
 
     def tick(self):
         elapsed = self.sim.tick*DT
@@ -776,6 +1086,9 @@ class Bridge(Node):
         # MPC velocity lives in map axes. Refresh the conversion as the chassis spins.
         body_command[:2] = planar(-self.drive_yaw)[:2, :2] @ body_command[:2]
         accel, gyro, scan = self.sim.advance(body_command)
+        if self.sim.avoid:
+            prev = self.attitude_motion[-1][1]
+            self.attitude_motion.append((self.sim.ns, prev @ Rotation.from_rotvec(gyro*DT).as_matrix()))
         if self.spin_scan is not None:
             self.spin_scan.observe(self.sim.ns, accel, gyro, DT, self.sim.latest_imu_points)
         heading_delta = self.sim.v[2]*DT
@@ -803,8 +1116,11 @@ class Bridge(Node):
                 self.publish_lidar(self.lidar_pub, LIDAR["frame"], scan, scan.xyz)
         if scan is not None and len(scan.visibility):
             self.visibility_pub.publish(cloud_msg(scan.visibility, "map", now, ("kind",)))
+        if scan is not None:
+            self.right_scan = scan
         if self.sim.tick % 20 == 0:
-            self.update_navigation()
+            right_scan, self.right_scan = self.right_scan, None
+            self.update_navigation(right_scan)
 
     @staticmethod
     def publish_lidar(pub, frame, scan, xyz):
@@ -832,7 +1148,12 @@ def main():
     p.add_argument("--relocalize-demo", action="store_true")
     p.add_argument("--recovery-start", nargs=2, type=float)
     p.add_argument("--recovery-markers", action="store_true")
+    p.add_argument("--no-dynamic-avoidance", action="store_true")
+    for name in NAMES:
+        p.add_argument(f"--{name}-spawn", default="off")
     args, ros_args = p.parse_known_args()
+    args.obstacle_spawns = [None if s == "off" else tuple(map(float, s.split(",")))
+                            for s in (getattr(args, name+"_spawn") for name in NAMES)]
     rclpy.init(args=ros_args)
     bridge = Bridge(args)
     try:

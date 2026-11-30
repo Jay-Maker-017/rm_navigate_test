@@ -149,3 +149,18 @@ class Terrain:
         points = self.origin + self.res * (np.column_stack((cols, rows)) + .5)
         i = np.argmin(np.sum((points - target)**2, axis=1))
         return points[i] if np.linalg.norm(points[i] - target) <= limit else None
+
+
+class PlanningGrid:
+    """One snapshot of the static terrain and the planner's transient overlay."""
+    def __init__(self, terrain, cost):
+        self.terrain = terrain
+        self.cost = cost
+        self.res, self.passages = terrain.res, terrain.passages
+
+    def navigable(self, xy):
+        c, r = self.terrain.cell(xy)
+        return self.terrain.inside(c, r) and self.cost[r, c] < 100
+
+    def segment(self, a, b):
+        return self.terrain.segment(a, b, self.navigable)

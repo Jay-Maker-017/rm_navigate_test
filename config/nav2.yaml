@@ -27,6 +27,6 @@ global_costmap:
       plugins: ["static_layer"]
       static_layer:
         plugin: "nav2_costmap_2d::StaticLayer"
-        map_topic: /map
+        map_topic: /planning_map
         map_subscribe_transient_local: true
         subscribe_to_updates: false

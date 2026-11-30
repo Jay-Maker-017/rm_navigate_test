@@ -7,7 +7,7 @@ import signal
 import mujoco
 import numpy as np
 import rclpy
-from geometry_msgs.msg import PoseStamped
+from geometry_msgs.msg import PoseArray, PoseStamped
 from nav_msgs.msg import Path as PathMsg
 from PyQt5.QtCore import QPointF, QRectF, Qt, QTimer
 from PyQt5.QtGui import QColor, QImage, QPainter
@@ -21,6 +21,7 @@ from std_msgs.msg import String
 from sensor_msgs.msg import JointState
 
 from .gimbal import ground_heading, wrap
+from .obstacle_robots import NAMES
 from .scene import model_for_scene
 from .terrain import Terrain
 from .window_layout import place_paired
@@ -73,10 +74,11 @@ class Viewport(QWidget):
 
 
 class Scene:
-    def __init__(self, markers=False):
-        self.model = model_for_scene(markers)
+    def __init__(self, markers=False, obstacles=False):
+        self.model = model_for_scene(markers, obstacles)
         self.data = mujoco.MjData(self.model)
         self.robot = self.model.body("guibu").mocapid[0]
+        self.actors = [self.model.body(name).mocapid[0] for name in NAMES] if obstacles else []
         self.model.vis.global_.offwidth = WIDTH
         self.model.vis.global_.offheight = HEIGHT
         self.model.vis.quality.shadowsize = 512
@@ -100,6 +102,12 @@ class Scene:
         self.data.mocap_quat[self.robot] = (q.w, q.x, q.y, q.z)
         mujoco.mj_forward(self.model, self.data)
 
+    def set_actors(self, msg):
+        for mocap, pose in zip(self.actors, msg.poses):
+            p, q = pose.position, pose.orientation
+            self.data.mocap_pos[mocap] = (p.x, p.y, p.z)
+            self.data.mocap_quat[mocap] = (q.w, q.x, q.y, q.z)
+
     def set_route(self, msg):
         points = [(p.pose.position.x, p.pose.position.y) for p in msg.poses]
         if len(points) > 200:
@@ -118,6 +126,7 @@ class Scene:
         scene.ngeom += 1
 
     def render(self):
+        mujoco.mj_forward(self.model, self.data)
         self.camera.lookat[:] = (self.data.mocap_pos[self.robot] + [0., 0., .03]
                                  if self.follow else [0., 0., .25])
         self.renderer.update_scene(self.data, camera=self.camera)
@@ -133,7 +142,7 @@ class Scene:
 
 
 class Window(QWidget):
-    def __init__(self, capture, paired, capture_state, markers=False, stacked=False):
+    def __init__(self, capture, paired, capture_state, markers=False, stacked=False, obstacles=False):
         super().__init__()
         self.setWindowTitle("RM27 MuJoCo · 3D")
         self.resize(930, 655)
@@ -174,9 +183,11 @@ class Window(QWidget):
         hint.setStyleSheet("color:#a4b9cd")
         layout.addWidget(hint)
 
-        self.scene = Scene(markers)
+        self.scene = Scene(markers, obstacles)
         self.node = Node("rm27_mujoco_viewer")
         self.node.create_subscription(PoseStamped, "/sim/ground_truth", self.on_pose, 3)
+        if obstacles:
+            self.node.create_subscription(PoseArray, "/sim/obstacle_robots", self.on_actors, LATCH)
         self.node.create_subscription(PathMsg, "/global_path", self.on_route, LATCH)
         self.node.create_subscription(JointState, "/joint_states", self.on_joints, 3)
         self.node.create_subscription(String, "/navigation_status", self.on_status, LATCH)
@@ -221,6 +232,10 @@ class Window(QWidget):
 
     def on_pose(self, msg):
         self.pose = msg
+
+    def on_actors(self, msg):
+        self.scene.set_actors(msg)
+        self.dirty = True
 
     def on_joints(self, msg):
         self.joints = dict(zip(msg.name, msg.position))
@@ -282,6 +297,7 @@ def main():
     parser.add_argument("--capture", type=Path)
     parser.add_argument("--capture-state", default="TRACKING_MPC")
     parser.add_argument("--recovery-markers", action="store_true")
+    parser.add_argument("--obstacle-robots", action="store_true")
     parser.add_argument("--paired", action="store_true")
     parser.add_argument("--stacked", action="store_true")
     a, args = parser.parse_known_args()
@@ -289,7 +305,7 @@ def main():
     app = QApplication([])
     for operation in (signal.SIGINT, signal.SIGTERM):
         signal.signal(operation, lambda *_: app.quit())
-    window = Window(a.capture, a.paired, a.capture_state, a.recovery_markers, a.stacked)
+    window = Window(a.capture, a.paired, a.capture_state, a.recovery_markers, a.stacked, a.obstacle_robots)
     window.show()
     try:
         app.exec_()

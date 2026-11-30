@@ -29,7 +29,7 @@
       ]
     },
     "right": {
-      "enabled": false,
+      "enabled": true,
       "frame": "mid360_right",
       "position": [
         0.0260208119,

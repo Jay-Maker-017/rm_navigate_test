@@ -16,7 +16,8 @@ ROOT = Path(__file__).resolve().parents[1]
 RUNS = Path(os.environ.get("RM_NAV_RUNS", str(ROOT / "artifacts" / "runs"))).resolve()
 
 
-def drive_case(name, target, spawn=None, yaw=None, extra_args=(), domain=None, arrival_samples=8):
+def drive_case(name, target, spawn=None, yaw=None, extra_args=(), domain=None, arrival_samples=8,
+               on_sample=None, timeout=90.):
     RUNS.mkdir(parents=True, exist_ok=True)
     csv_path = RUNS / (name+".csv")
     log_path = RUNS / (name+".log")
@@ -35,17 +36,20 @@ def drive_case(name, target, spawn=None, yaw=None, extra_args=(), domain=None, a
         p = subprocess.Popen(args, cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT,
                              start_new_session=True)
         try:
-            deadline = time.monotonic() + 90
+            deadline = time.monotonic() + timeout
             while time.monotonic() < deadline and p.poll() is None:
                 if csv_path.exists():
                     with csv_path.open() as f:
                         rows = [r for r in csv.DictReader(f) if r.get("guard_stops") is not None]
+                    if on_sample is not None and rows:
+                        on_sample(rows[-1])
                     reached = [r for r in rows if r["status"] == "ARRIVED"]
                     if len(reached) >= arrival_samples:
                         break
                     bad = next((r["status"] for r in rows if r["status"] in
                                 ("GOAL_UNREACHABLE", "START_BLOCKED", "NO_PATH",
-                                 "MPC_NO_SAFE_TRAJECTORY")), None)
+                                 "MPC_NO_SAFE_TRAJECTORY", "DYNAMIC_NO_PATH", "PASSAGE_NO_ROUTE",
+                                 "PASSAGE_GIMBAL_FAULT")), None)
                     if bad:
                         raise RuntimeError(f"{name}: {bad}. See {log_path}")
                 time.sleep(.3)

@@ -1,0 +1,88 @@
+[
+  {
+    "name": "hero1",
+    "spawn": [
+      -9.1,
+      -0.7
+    ],
+    "radius": 0.365,
+    "height": 0.621,
+    "meshes": [
+      {
+        "file": "hero1_detail.stl",
+        "rgb": [
+          0.48,
+          0.51,
+          0.56
+        ]
+      },
+      {
+        "file": "hero1_mat_1.stl",
+        "rgb": [
+          0.32,
+          0.35,
+          0.39
+        ]
+      },
+      {
+        "file": "hero1_team.stl",
+        "rgb": [
+          0.83,
+          0.33,
+          0.17
+        ]
+      },
+      {
+        "file": "hero1_white.stl",
+        "rgb": [
+          0.69,
+          0.72,
+          0.75
+        ]
+      }
+    ]
+  },
+  {
+    "name": "infantry3",
+    "spawn": [
+      -9.9,
+      -2.3
+    ],
+    "radius": 0.266,
+    "height": 0.435,
+    "meshes": [
+      {
+        "file": "infantry3_detail.stl",
+        "rgb": [
+          0.48,
+          0.51,
+          0.56
+        ]
+      },
+      {
+        "file": "infantry3_mat_1.stl",
+        "rgb": [
+          0.32,
+          0.35,
+          0.39
+        ]
+      },
+      {
+        "file": "infantry3_team.stl",
+        "rgb": [
+          0.2,
+          0.62,
+          0.91
+        ]
+      },
+      {
+        "file": "infantry3_white.stl",
+        "rgb": [
+          0.69,
+          0.72,
+          0.75
+        ]
+      }
+    ]
+  }
+]

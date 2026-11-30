@@ -7,8 +7,10 @@ from .common import ROBOT
 
 
 class Route:
-    def __init__(self, points, terrain):
-        self.points = self.simplify(np.asarray(points), terrain)
+    def __init__(self, points, terrain, *, simplify=True):
+        self.points = np.asarray(points)
+        if simplify:
+            self.points = self.simplify(self.points, terrain)
         self.segs = np.diff(self.points, axis=0)
         self.lengths = np.linalg.norm(self.segs, axis=1)
         self.arc = np.r_[0, np.cumsum(self.lengths)]
@@ -72,7 +74,7 @@ class OmniMPC:
         self.last = np.zeros(2)
         self.solver.warm_start(x=np.zeros(self.steps*2), y=np.zeros(self.steps*6))
 
-    def command(self, route, xy, cruise=.70):
+    def command(self, route, xy, cruise=.70, obstacles=None):
         s = route.nearest(xy)
         rem = max(0., route.arc[-1] - s)
         n = self.steps
@@ -105,6 +107,8 @@ class OmniMPC:
             if opt.info.status_val not in (1, 2):
                 continue
             pred = xy + (self.S @ opt.x).reshape(n, 2)
+            if obstacles is not None and not obstacles.safe(xy, pred, self.dt):
+                continue
             if all(self.terrain.segment(a, b, self.terrain.passable)
                    for a, b in zip(np.vstack((xy, pred[:-1])), pred)):
                 self.last = opt.x[:2].copy()

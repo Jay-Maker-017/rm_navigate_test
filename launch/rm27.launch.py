@@ -23,6 +23,7 @@ def setup(context):
     import sys
     sys.path.insert(0, str(ROOT))
     from rm_nav.common import LIDAR_POS, ROBOT, planar
+    from rm_nav.obstacle_robots import DEFAULT_SPAWNS, NAMES
     from rm_nav.scene import prior_for_scene
     from rm_nav.terrain import Terrain
     demo_mode = IfCondition(LaunchConfiguration("relocalize_demo")).evaluate(context)
@@ -40,6 +41,33 @@ def setup(context):
     cmd = [str(ROOT / ".venv/bin/python"), "-m", "rm_nav.bridge", "--spawn", *map(str, spawn),
            "--yaw", str(yaw), "--chassis-spin", val("chassis_spin"), "--gimbal-spin", val("gimbal_spin"),
            "--gimbal-bump-at", val("gimbal_bump_at"), "--prior", str(prior)]
+    avoid = IfCondition(LaunchConfiguration("dynamic_avoidance")).evaluate(context)
+    robots = IfCondition(LaunchConfiguration("obstacle_robots")).evaluate(context)
+    actor_spawns = []
+    if robots:
+        chosen_spawns = {}
+        for name in NAMES:
+            xy = val(name+"_spawn")
+            if xy and xy != "off":
+                p = tuple(map(float, xy.split(",")))
+                if len(p) != 2 or not all(map(math.isfinite, p)):
+                    raise ValueError(f"{name}_spawn must be x,y or off")
+                chosen_spawns[name] = p
+        for name, default in zip(NAMES, DEFAULT_SPAWNS):
+            xy = val(name+"_spawn")
+            if not xy:
+                # Preserve custom start poses even if they overlap a parking position.
+                chosen = next((p for p in (default, (-10.5, -1.7), (-9.3, -.55), (-9.9, -2.3))
+                               if terrain.navigable(p) and not terrain.in_low_lane(p)
+                               and math.dist(p, spawn) >= .85
+                               and all(math.dist(p, q) >= .85 for q in chosen_spawns.values())), None)
+                xy = ",".join(map(str, chosen)) if chosen is not None else "off"
+                if chosen is not None:
+                    chosen_spawns[name] = chosen
+            actor_spawns.append(xy)
+            cmd.append(f"--{name}-spawn={xy}")
+    if not avoid:
+        cmd += ["--no-dynamic-avoidance"]
     if val("demo"):
         cmd += ["--demo", *val("demo").split(",")]
     if val("csv"):
@@ -53,6 +81,9 @@ def setup(context):
     if val("capture"):
         gui += ["--capture", val("capture")]
     viewer = [str(ROOT / ".venv/bin/python"), "-m", "rm_nav.viewer3d"]
+    if any(xy != "off" for xy in actor_spawns):
+        viewer += ["--obstacle-robots"]
+        gui += ["--obstacle-robots"]
     if markers:
         cmd += ["--recovery-markers"]
         viewer += ["--recovery-markers"]
@@ -111,6 +142,12 @@ def generate_launch_description():
         DeclareLaunchArgument("gui", default_value="true"),
         DeclareLaunchArgument("viewer", default_value=LaunchConfiguration("gui")),
         DeclareLaunchArgument("cloud", default_value=LaunchConfiguration("gui")),
+        DeclareLaunchArgument("dynamic_avoidance", default_value="true",
+                              description="Use right LiDAR for live obstacle detection and prediction"),
+        DeclareLaunchArgument("obstacle_robots", default_value=LaunchConfiguration("gui"),
+                              description="Spawn the keyboard-driven Hero 1 and Infantry 3"),
+        DeclareLaunchArgument("hero1_spawn", default_value="", description="Hero 1 x,y or off"),
+        DeclareLaunchArgument("infantry3_spawn", default_value="", description="Infantry 3 x,y or off"),
         DeclareLaunchArgument("centered_imu", default_value="true",
                               description="Use the virtual IMU at the chassis rotation center"),
         DeclareLaunchArgument("relocalize_demo", default_value="false",

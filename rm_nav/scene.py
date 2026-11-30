@@ -7,6 +7,7 @@ import mujoco
 import numpy as np
 
 from .common import ASSETS, ROOT
+from .obstacle_robots import add_models
 
 # (center, half size); all fixtures sit above the driving envelope.
 MARKERS = (
@@ -23,15 +24,17 @@ MARKERS = (
 )
 
 
-def model_for_scene(markers=False):
+def model_for_scene(markers=False, obstacles=False):
     path = ASSETS / "nav_scene.xml"
-    if not markers:
+    if not markers and not obstacles:
         return mujoco.MjModel.from_xml_path(str(path))
     spec = mujoco.MjSpec.from_file(str(path))
-    for i, (center, half) in enumerate(MARKERS):
+    for i, (center, half) in enumerate(MARKERS if markers else ()):
         spec.worldbody.add_geom(name=f"recovery_marker_{i}", type=mujoco.mjtGeom.mjGEOM_BOX,
                                 pos=center, size=half, rgba=[.93, .52, .17, 1.],
                                 group=0, contype=0, conaffinity=0)
+    if obstacles:
+        add_models(spec)
     return spec.compile()
 
 

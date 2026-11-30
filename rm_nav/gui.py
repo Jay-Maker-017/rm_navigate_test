@@ -2,23 +2,30 @@
 import argparse
 import math
 from pathlib import Path
+import signal
 
 import numpy as np
 import rclpy
-from geometry_msgs.msg import PointStamped, PoseStamped, PoseWithCovarianceStamped
+from geometry_msgs.msg import PointStamped, PoseArray, PoseStamped, PoseWithCovarianceStamped, Twist
 from nav_msgs.msg import OccupancyGrid, Path as PathMsg
-from PyQt5.QtCore import QPointF, QRectF, Qt, QTimer
+from PyQt5.QtCore import QEvent, QPointF, QRectF, Qt, QTimer
 from PyQt5.QtGui import QColor, QImage, QPainter, QPen, QPolygonF
 from PyQt5.QtWidgets import QApplication, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import QoSDurabilityPolicy, QoSProfile
+from rclpy.signals import SignalHandlerOptions
 from std_msgs.msg import String
+from sensor_msgs.msg import PointCloud2
 
+from .obstacle_robots import NAMES, SPECS
 from .passages import PASSAGES
 from .window_layout import place_paired
 
 LATCH = QoSProfile(depth=1, durability=QoSDurabilityPolicy.TRANSIENT_LOCAL)
+ACTOR_KEYS = ((Qt.Key_W, Qt.Key_S, Qt.Key_A, Qt.Key_D, Qt.Key_Q, Qt.Key_E),
+              (Qt.Key_Up, Qt.Key_Down, Qt.Key_Left, Qt.Key_Right, Qt.Key_U, Qt.Key_O))
+DRIVE_KEYS = {key for group in ACTOR_KEYS for key in group}
 
 
 class MapView(QWidget):
@@ -35,6 +42,7 @@ class MapView(QWidget):
         self.scale = 1.
         self.goal = None
         self.robot = None
+        self.actors, self.tracks = [], []
         self.plan, self.prediction = [], []
         self.setMinimumHeight(380)
         self.setCursor(Qt.CrossCursor)
@@ -137,6 +145,27 @@ class MapView(QWidget):
             self.draw_polyline(p, gate.point([-gate.roof_half_depth, gate.roof_half_depth]), "#d4a9ff", 4.)
         self.draw_polyline(p, self.plan, "#59defb", 3.0)
         self.draw_polyline(p, self.prediction, "#9aff8f", 4.0)
+        for x, y, _, radius, vx, vy in self.tracks:
+            p.setPen(QPen(QColor("#ff786f"), 1.5, Qt.DotLine))
+            p.setBrush(QColor(255, 111, 100, 48))
+            p.drawEllipse(self.to_canvas(x, y), radius*self.scale, radius*self.scale)
+            if math.hypot(vx, vy) > .13:
+                self.arrow(p, self.to_canvas(x, y), self.to_canvas(x+.7*vx, y+.7*vy), "#ff786f")
+        for cfg, pose in zip(SPECS, self.actors):
+            x, y, z = pose.position.x, pose.position.y, pose.position.z
+            if z < -5.:
+                continue
+            q = pose.orientation
+            yaw = math.atan2(2.*(q.w*q.z+q.x*q.y), 1.-2.*(q.y*q.y+q.z*q.z))
+            center = self.to_canvas(x, y)
+            p.setPen(QPen(QColor("#192734"), 1.5))
+            color = QColor("#ff9a62" if cfg["name"] == "hero1" else "#73c6ff")
+            p.setBrush(color)
+            size = max(7., cfg["radius"]*self.scale)
+            p.drawEllipse(center, size, size)
+            self.arrow(p, center, self.to_canvas(x+.58*math.cos(yaw), y+.58*math.sin(yaw)), color)
+            p.setPen(color)
+            p.drawText(center+QPointF(size+4, 5), "1 Hero" if cfg["name"] == "hero1" else "3 Infantry")
         if self.drag is not None:
             self.arrow(p, *self.drag, "#ff90b0")
         if self.jump is not None:
@@ -169,12 +198,25 @@ class MapNode(Node):
         self.create_subscription(PathMsg, "/mpc_prediction", lambda m: self.path(m, True), 5)
         self.create_subscription(PoseStamped, "/base_pose", self.pose, 5)
         self.create_subscription(String, "/navigation_status", window.status, LATCH)
+        self.create_subscription(PointCloud2, "/obstacles/tracks", self.tracks, 2)
+        self.actor_commands = []
+        if window.obstacle_robots:
+            self.create_subscription(PoseArray, "/sim/obstacle_robots", self.actors, LATCH)
+            self.actor_commands = [self.create_publisher(Twist, f"/sim/{name}/cmd_vel", 2) for name in NAMES]
         self.goals = self.create_publisher(PointStamped, "/clicked_point", 5)
         self.seeds = self.create_publisher(PoseWithCovarianceStamped, "/initialpose", 5)
         self.last_pose = None
         if window.demo:
             self.jump = self.create_publisher(PoseStamped, "/sim/teleport", 5)
             self.create_subscription(PoseStamped, "/sim/last_teleport", self.on_jump, LATCH)
+
+    def tracks(self, msg):
+        self.window.map.tracks = np.frombuffer(msg.data, dtype="<f4").reshape(-1, 6)
+        self.window.map.update()
+
+    def actors(self, msg):
+        self.window.map.actors = msg.poses
+        self.window.map.update()
 
     def path(self, msg, local):
         xy = [(p.pose.position.x, p.pose.position.y) for p in msg.poses]
@@ -233,10 +275,13 @@ class MapNode(Node):
 
 
 class Window(QWidget):
-    def __init__(self, capture=None, paired=False, demo=False, stacked=False):
+    def __init__(self, capture=None, paired=False, demo=False, stacked=False, obstacle_robots=False):
         super().__init__()
         self.capture = capture
         self.demo = demo
+        self.obstacle_robots = obstacle_robots
+        self.pressed = set()
+        self.last_drive = [(0., 0., 0.) for _ in NAMES]
         self.setWindowTitle("RM27 Navigation")
         self.resize(1200, 770)
         if paired or stacked:
@@ -274,6 +319,10 @@ class Window(QWidget):
         self.hint = QLabel()
         self.hint.setStyleSheet("color:#a4b9cd")
         root.addWidget(self.hint)
+        if obstacle_robots:
+            keys = QLabel("1 Hero: WASD + Q/E   ·   3 Infantry: arrows + U/O   ·   Dotted red: LiDAR tracks")
+            keys.setStyleSheet("color:#a4b9cd")
+            root.addWidget(keys)
         self.toggle_teleport(demo)
         if demo:
             button.setChecked(True)
@@ -281,6 +330,38 @@ class Window(QWidget):
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.spin_ros)
         self.timer.start(16)
+        if obstacle_robots:
+            self.drive_timer = QTimer(self)
+            self.drive_timer.timeout.connect(self.drive_actors)
+            self.drive_timer.start(60)
+            QApplication.instance().installEventFilter(self)
+
+    def eventFilter(self, watched, event):
+        if event.type() == QEvent.WindowDeactivate and watched is self:
+            self.pressed.clear()
+            self.drive_actors()
+        if (event.type() in (QEvent.KeyPress, QEvent.KeyRelease)
+                and self.isActiveWindow() and event.key() in DRIVE_KEYS):
+            if not event.isAutoRepeat():
+                if event.type() == QEvent.KeyPress:
+                    self.pressed.add(event.key())
+                else:
+                    self.pressed.discard(event.key())
+                self.drive_actors()
+            return True
+        return super().eventFilter(watched, event)
+
+    def drive_actors(self):
+        if not rclpy.ok():
+            return
+        down = self.pressed.__contains__
+        for i, (up, back, left, right, ccw, cw) in enumerate(ACTOR_KEYS):
+            cmd = (1.*(down(right)-down(left)), 1.*(down(up)-down(back)), 1.65*(down(ccw)-down(cw)))
+            if any(cmd) or any(self.last_drive[i]):
+                msg = Twist()
+                msg.linear.x, msg.linear.y, msg.angular.z = cmd
+                self.node.actor_commands[i].publish(msg)
+            self.last_drive[i] = cmd
 
     def click(self, x, y, seed):
         if seed:
@@ -318,7 +399,7 @@ class Window(QWidget):
             self.pose_label.setText("MAP POSE  —")
             self.map.update()
         if msg.data in ("GOAL_BLOCKED", "GOAL_UNREACHABLE", "START_BLOCKED", "NO_PATH",
-                        "MPC_NO_SAFE_TRAJECTORY"):
+                        "MPC_NO_SAFE_TRAJECTORY", "DYNAMIC_NO_PATH", "PASSAGE_NO_ROUTE"):
             self.map.goal = None
             self.map.update()
         if self.capture and msg.data == "TRACKING_MPC":
@@ -335,16 +416,21 @@ def main():
     p.add_argument("--paired", action="store_true")
     p.add_argument("--stacked", action="store_true")
     p.add_argument("--relocalize-demo", action="store_true")
+    p.add_argument("--obstacle-robots", action="store_true")
     a, args = p.parse_known_args()
-    rclpy.init(args=args)
+    rclpy.init(args=args, signal_handler_options=SignalHandlerOptions.NO)
     app = QApplication([])
-    window = Window(a.capture, a.paired, a.relocalize_demo, a.stacked)
+    for operation in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(operation, lambda *_: app.quit())
+    window = Window(a.capture, a.paired, a.relocalize_demo, a.stacked, a.obstacle_robots)
     window.show()
     try:
         app.exec_()
     except KeyboardInterrupt:
         pass
     finally:
+        if a.obstacle_robots:
+            app.removeEventFilter(window)
         window.node.destroy_node()
         rclpy.try_shutdown()
 

@@ -11,12 +11,13 @@ from .gimbal import (GROUND_SPIN_RATE, TUCK_YAW, ground_heading, joint_speed_for
                      lidar_to_imu, roll_torque, wrap, yaw_torque)
 from .passages import MAX_HEADING_ERROR, MIN_WALL_MARGIN
 from .common import LIDAR, LIDAR_POS, ROBOT, planar, rigid
+from .obstacle_robots import ObstacleRobots
 from .scene import model_for_scene
 
 DT = .005
 SCAN_TICKS = 20
 LEFT_RAYS_PER_TICK = 192
-RIGHT_RAYS_PER_TICK = 96
+RIGHT_RAYS_PER_TICK = 160
 
 
 @dataclass
@@ -26,13 +27,15 @@ class Scan:
     offsets_ns: np.ndarray
     compensated_xyz: np.ndarray
     visibility: np.ndarray
+    right_base: np.ndarray
+    right_ns: np.ndarray
 
 
 class Sim:
     def __init__(self, terrain, xy, yaw=0.0, gimbal_spin=GROUND_SPIN_RATE,
-                 centered_imu=False, markers=False):
+                 centered_imu=False, markers=False, obstacle_spawns=(), avoid=True):
         self.terrain = terrain
-        self.model = model_for_scene(markers)
+        self.model = model_for_scene(markers, any(xy is not None for xy in obstacle_spawns))
         self.data = mujoco.MjData(self.model)
         self.lidar = self.model.site(LIDAR["frame"]).id
         self.right_lidar = self.model.site(ROBOT["lidars"]["right"]["frame"]).id
@@ -59,9 +62,13 @@ class Sim:
         self.scan_start = 0
         self.points, self.offsets, self.compensated = [], [], []
         self.visibility = []
+        self.right_points, self.right_times = [], []
+        self.avoid = avoid
+        self.actor_stops = 0
         self.show_visibility = False
         self.last_accel = np.zeros(3)
         self.update_pose()
+        self.obstacles = ObstacleRobots(self.model, self.data, terrain, obstacle_spawns, self.xy)
         self.data.time = self.ns * 1e-9
         mujoco.mj_forward(self.model, self.data)
         self.rays = arena_caster(self.model, self.data)
@@ -80,6 +87,8 @@ class Sim:
         self.offsets.clear()
         self.compensated.clear()
         self.visibility.clear()
+        self.right_points.clear()
+        self.right_times.clear()
         self.update_pose()
         mujoco.mj_forward(self.model, self.data)
         self.imu_pos = self.imu_position()
@@ -149,6 +158,10 @@ class Sim:
             if not walls_clear and self.terrain.road_wall_margin(nxt, yaw_next) < MIN_WALL_MARGIN:
                 yaw_next = self.yaw
                 self.v[2] = 0.
+        if not self.obstacles.ego_clear(nxt):
+            self.actor_stops += 1
+            nxt = self.xy
+            self.v[:2] = 0.
         if self.terrain.passable(nxt):
             self.xy = nxt
         elif np.any(np.abs(self.v[:2]) > .005):
@@ -158,6 +171,7 @@ class Sim:
         (angle, rate), (roll, roll_rate), (tuck, tuck_rate) = self.joints
         previous_rot = self.rot
         self.update_pose()
+        self.obstacles.advance(self.xy, self.ns*1e-9, DT)
         spin_target = joint_speed_for_ground_spin(angle, self.rot, previous_rot, DT, self.gimbal_spin)
         self.data.qfrc_applied[self.yaw_dof] = (yaw_torque(angle, rate, self.lock_gimbal, spin_target)
                                                + self.external_yaw_torque)
@@ -192,13 +206,15 @@ class Sim:
         if len(clear):
             location, ray, _ = self.rays.intersects_location(
                 np.broadcast_to(origin, (len(clear), 3)), world_dirs[clear], multiple_hits=False)
-            rays = clear[ray]
-            dist = np.linalg.norm(location-origin, axis=1)
-            good = np.flatnonzero((dist >= .22) & (dist <= 18.))
-            ordered = good[np.argsort(rays[good])]
-            points = dirs[rays[ordered]]*dist[ordered, None]
+            dist = np.full(len(clear), np.inf)
+            dist[ray] = np.linalg.norm(location-origin, axis=1)
+            self.obstacles.nearest_returns(origin, world_dirs[clear], dist)
+            good = (dist >= .22) & (dist <= 18.)
+            rays = clear[good]
+            points = dirs[rays]*dist[good, None]
             if show:
-                trace.append(np.column_stack((location[good], np.full(len(good), int(phase != 0)))))
+                hit = origin + world_dirs[rays]*dist[good, None]
+                trace.append(np.column_stack((hit, np.full(len(rays), int(phase != 0)))))
         if show:
             blocked = np.flatnonzero(np.isfinite(self_hit))
             hit = origin+world_dirs[blocked]*self_hit[blocked, None]
@@ -209,8 +225,17 @@ class Sim:
         if not self.points:
             self.scan_start = self.ns
         points, trace = self.cast(self.lidar, LEFT_RAYS_PER_TICK, 0, self.show_visibility)
+        if self.avoid or self.show_visibility:
+            site = self.right_lidar
+            right_points, right = self.cast(site, RIGHT_RAYS_PER_TICK, 1039, self.show_visibility)
+            if self.avoid:
+                # Only sensor-to-base geometry. Estimated motion and localization
+                # put these batches in map coordinates in the bridge.
+                sensor_in_base = self.rot.T @ self.data.site_xmat[site].reshape(3, 3)
+                offset = self.rot.T @ (self.data.site_xpos[site]-self.data.mocap_pos[0])
+                self.right_points.append(right_points @ sensor_in_base.T + offset)
+                self.right_times.append(np.full(len(right_points), self.ns, dtype=np.int64))
         if self.show_visibility:
-            _, right = self.cast(self.right_lidar, RIGHT_RAYS_PER_TICK, 1039, True)
             self.visibility.extend(trace+right)
         self.points.append(points)
         # Measured at this firing time, not extrapolated from the requested spin rate.
@@ -222,7 +247,10 @@ class Sim:
             return None
         scan = Scan(self.scan_start, np.vstack(self.points), np.concatenate(self.offsets),
                     np.vstack(self.compensated),
-                    np.vstack(self.visibility) if self.visibility else np.empty((0, 4)))
+                    np.vstack(self.visibility) if self.visibility else np.empty((0, 4)),
+                    np.vstack(self.right_points) if self.right_points else np.empty((0, 3)),
+                    np.concatenate(self.right_times) if self.right_times else np.empty(0, dtype=np.int64))
         self.points, self.offsets, self.compensated = [], [], []
         self.visibility = []
+        self.right_points, self.right_times = [], []
         return scan
