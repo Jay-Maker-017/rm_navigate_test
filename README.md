@@ -258,4 +258,4 @@ rm_navigate_test/
 1. **定位源码在 `third_party/`。** 查里程计可从 `point_lio/src/laserMapping.cpp` 入手，查先验配准可看 `small_gicp_relocalization` 节点。
 2. **改完怎么知道没改坏。** 除了 `tests/` 单元测试，端到端脚本覆盖上坡、绕行、波浪路、六个狗洞、盲重定位和动态避障。各脚本在隔离 ROS 域里运行，轨迹和日志在 `artifacts/runs/`。
 
-补一句和你之前看的 `TMNT_sim` 的区别：那个是**传感器仿真器**（没云台 pitch、没装甲、没协议），这个 `rm_navigate_test` 是**导航闭环验证器**（有完整 Point-LIO + GICP + Nav2 + MPC，但没有自瞄所需的相机和装甲）。两者都出自同一套 MuJoCo 思路，但目标完全不同——别把它们当成一个东西。
+补一句和 `TMNT_sim` 的区别：那个是**传感器仿真器**（没云台 pitch、没装甲、没协议），这个 `rm_navigate_test` 是**导航闭环验证器**（有完整 Point-LIO + GICP + Nav2 + MPC，但没有自瞄所需的相机和装甲）。两者都出自同一套 MuJoCo 思路，但目标完全不同——别把它们当成一个东西。
