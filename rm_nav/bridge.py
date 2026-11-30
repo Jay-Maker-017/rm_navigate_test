@@ -33,16 +33,19 @@ from tf2_ros import (Buffer, StaticTransformBroadcaster, TransformBroadcaster,
 
 from .common import ASSETS, ROOT, LIDAR, LIDAR_POS, LIDAR_ROT, ROBOT, planar, rigid
 from .gimbal import CHASSIS_SPIN_RATE, GROUND_SPIN_RATE, PIVOT, platform_in_base, wrap
-from .mpc import OmniMPC, Route
+from .mpc import OPEN_CRUISE, OmniMPC, Route
 from .obstacle_robots import NAMES
 from .obstacles import Obstacles
 from .passages import Crossing, split_route
-from .prior_alignment import PriorAlignment
+from .prior_alignment import PriorAlignment, limit_correction
 from .recovery import FieldSearch, SpinScan
 from .sim import DT, Sim
 from .terrain import PlanningGrid, Terrain
 
 STATIC = QoSProfile(depth=1, durability=QoSDurabilityPolicy.TRANSIENT_LOCAL)
+SCAN_FRESH_NS = 450_000_000
+ODOM_FRESH_NS = 280_000_000
+COAST_NS = 1_500_000_000
 
 
 def stamp(ns):
@@ -156,7 +159,13 @@ class Bridge(Node):
         self.obstacles = Obstacles(self.map, self.prior)
         self.planning_grid = PlanningGrid(self.map, self.map.cost)
         self.alignment = PriorAlignment(self.prior)
+        self.world_odom = None
+        self.support_ns = self.odom_jump_ns = 0
+        self.scan_supported = False
         self.align_ns = 0
+        self.fit_job = None
+        self.fit_pool = ThreadPoolExecutor(max_workers=1)
+        self.localization_mode = "ACQUIRING"
         self.reloc_mode = args.relocalize_demo
         self.recovery_start = args.recovery_start
         self.lio = None
@@ -231,7 +240,8 @@ class Bridge(Node):
                                   "interlock_holds", "passage", "chassis_rate", "gimbal_ground_rate",
                                   "est_yaw", "gimbal_locked", "teleport_epoch",
                                   "obstacle_tracks", "actor_guard_stops", "hero1_x", "hero1_y",
-                                  "infantry3_x", "infantry3_y"])
+                                  "infantry3_x", "infantry3_y", "localization_mode", "scan_support_age",
+                                  "actual_speed", "command_speed"])
         self.steady = Clock(clock_type=ClockType.STEADY_TIME)
         self.create_timer(DT, self.tick, clock=self.steady)
 
@@ -276,7 +286,7 @@ class Bridge(Node):
                 query_ns, inverse = np.unique(np.r_[odom_ns, scan.right_ns], return_inverse=True)
                 relative = Slerp(times, Rotation.from_matrix(rotations))(
                     np.clip(query_ns, times[0], times[-1])).as_matrix()[inverse]
-                anchor = (self.alignment.previous @ odom_pose)[:3, :3] @ relative[0].T
+                anchor = (self.world_odom @ odom_pose)[:3, :3] @ relative[0].T
                 xyz = np.einsum("nij,nj->ni", relative[1:], scan.right_base) @ anchor.T
                 xyz += estimate[:3, 3]
                 if self.xy_track is not None:
@@ -312,6 +322,21 @@ class Bridge(Node):
         if new_stamp < self.recovery_floor_ns or (self.odom is not None and new_stamp <= self.odom[0]):
             return
         matrix = self.odom_level @ matrix
+        if self.support_ns and self.odom is not None:
+            old_ns, old = self.odom
+            dt = (new_stamp-old_ns)*1e-9
+            times, headings = zip(*self.yaw_motion)
+            expected = np.diff(np.interp([old_ns, new_stamp], times, headings))[0]
+            yaw = lambda m: math.atan2(m[1, 0], m[0, 0])
+            if (dt >= SCAN_FRESH_NS*1e-9 or np.linalg.norm(matrix[:3, 3]-old[:3, 3]) > .075+1.55*dt
+                    or abs(wrap(yaw(matrix)-yaw(old)-expected)) > .19):
+                # Do not dead reckon across a gap or a discontinuity in Point-LIO.
+                self.odom_jump_ns = new_stamp
+                self.support_ns = 0
+                self.scan_supported = False
+                self.recent_scans.clear()
+                self.discard_fit()
+                self.xy_track = None
         self.odom = (new_stamp, matrix)
         self.tf_pub.sendTransform(tf_msg("odom", "base_link", matrix, msg.header.stamp))
 
@@ -319,20 +344,44 @@ class Bridge(Node):
         t = ns_of(msg.header.stamp)
         if t < self.recovery_floor_ns or t <= self.scan_ns:
             return
-        cloud = read_cloud_xyz(msg)
-        if not len(cloud):
-            return
+        cloud = read_cloud_xyz(msg) if msg.width and msg.height else np.empty((0, 3))
         cloud = cloud[np.isfinite(cloud).all(axis=1)]
         self.scan_xyz = cloud[::max(1, len(cloud)//800)]
         self.scan_xyz = self.scan_xyz @ self.odom_level[:3, :3].T
         self.scan_ns = t
-        self.recent_scans.append((self.scan_ns, self.scan_xyz))
+        self.scan_supported = False
+        fit_cloud = self.scan_xyz
+        trusted = self.has_recent_support()
+        if self.world_odom is not None and t > self.odom_jump_ns and t >= self.qualified_after:
+            fit = self.keep_stationary_fit(self.world_odom)
+            good, score, static = self.alignment.support(self.scan_xyz, fit)
+            if good:
+                self.scan_supported = True
+                self.support_ns, self.score = t, score
+                fit_cloud = static
+        if self.scan_supported or (not trusted and len(fit_cloud) >= 35):
+            self.recent_scans.append((t, fit_cloud))
         # Point-LIO's camera_init is the project odom origin, before the map correction.
-        msg.header.frame_id = "odom"
-        self.scan_msg = (msg if np.array_equal(self.odom_level, np.eye(4))
-                         else cloud_msg(self.scan_xyz, "odom", msg.header.stamp))
-        if self.recovery_pose is None:
+        if self.scan_supported or not trusted:
+            self.scan_msg = cloud_msg(fit_cloud, "odom", msg.header.stamp)
+        if self.recovery_pose is None and (self.scan_supported or not trusted) and len(fit_cloud) >= 35:
             self.scan_pub.publish(self.scan_msg)
+
+    def has_recent_support(self):
+        return bool(self.support_ns and self.sim.ns-self.support_ns <= COAST_NS)
+
+    def discard_fit(self):
+        if self.fit_job is not None:
+            self.fit_job[1].cancel()
+            self.fit_job = None
+
+    def reset_alignment(self):
+        self.world_odom = None
+        self.support_ns = self.odom_jump_ns = self.align_ns = 0
+        self.scan_supported = False
+        self.recent_scans.clear()
+        self.discard_fit()
+        self.score = (math.inf, 0.)
 
     def start_lio(self):
         from ament_index_python.packages import get_package_prefix
@@ -375,15 +424,13 @@ class Bridge(Node):
         self.drive_yaw = yaw
         self.localized = False
         self.estimate = self.odom = self.xy_track = self.scan_xyz = self.scan_msg = None
-        self.scan_ns = self.align_ns = self.last_recovery_scan = 0
-        self.recent_scans.clear()
-        self.alignment.previous = None
+        self.scan_ns = self.last_recovery_scan = 0
+        self.reset_alignment()
         self.obstacles.reset()
         self.blocked_gates.clear()
         self.update_planning_grid()
         self.odom_level = np.eye(4)
         self.recovery_anchor = None
-        self.score = (math.inf, 0.)
         self.recovery_floor_ns = self.sim.ns + 5_000_000
         self.qualified_after = self.recovery_floor_ns
         self.test_epoch += 1
@@ -398,7 +445,7 @@ class Bridge(Node):
         self.say("RELOCALIZING_GLOBAL")
 
     def recover(self):
-        if (not self.recovery.done() or self.odom is None or self.scan_xyz is None
+        if (not self.recovery.done() or self.odom is None or self.scan_xyz is None or len(self.scan_xyz) < 35
                 or self.sim.ns-self.scan_ns > 300_000_000):
             return
         if self.recovery_job is not None:
@@ -418,7 +465,7 @@ class Bridge(Node):
                             and self.map.navigable(world_base[:2, 3])):
                         r = planar(math.atan2(fit[1, 0], fit[0, 0]))
                         self.odom_level = rigid(r.T @ fit[:3, :3], np.zeros(3))
-                        self.alignment.previous = rigid(r, fit[:3, 3])
+                        self.world_odom = rigid(r, fit[:3, 3])
                         self.odom = self.odom[0], self.odom_level @ self.odom[1]
                         fresh = self.scan_xyz @ self.odom_level[:3, :3].T
                         self.recent_scans.clear()
@@ -458,9 +505,7 @@ class Bridge(Node):
         self.estimate = None
         self.recovery_anchor = None
         self.qualified_after = self.sim.ns + 750_000_000
-        self.alignment.previous = None
-        self.align_ns = 0
-        self.recent_scans.clear()
+        self.reset_alignment()
         self.xy_track = None
         self.obstacles.reset()
         self.update_planning_grid()
@@ -632,6 +677,8 @@ class Bridge(Node):
 
     def locate(self):
         now = self.sim.ns
+        self.localized = False
+        self.localization_mode = "ACQUIRING" if self.world_odom is None else "LOST"
         if self.recovery_pose == ():
             self.recover()
             if self.recovery_pose == ():
@@ -641,7 +688,7 @@ class Bridge(Node):
             # Seed the upstream refinement from the recovered sensor fit once
             # TF and the first fresh registered cloud have reached the node.
             if now-accepted_at >= 250_000_000 and self.odom is not None:
-                world_base = self.alignment.previous @ self.odom[1]
+                world_base = self.world_odom @ self.odom[1]
                 estimate = pose_msg(world_base[:3, 3], world_base[:3, :3], stamp(now))
                 seed = PoseWithCovarianceStamped(header=estimate.header)
                 seed.pose.pose = estimate.pose
@@ -652,36 +699,22 @@ class Bridge(Node):
             elif self.scan_msg is not None:
                 self.scan_pub.publish(self.scan_msg)
             return None
-        if self.odom is None or not 0 <= now - self.odom[0] < 450_000_000:
-            self.localized = False
+        if (self.odom is None or not 0 <= now-self.odom[0] < ODOM_FRESH_NS
+                or now < self.qualified_after):
             return None
-        try:
-            msg = self.tf.lookup_transform("map", "gicp_candidate", Time())
-        except TransformException:
-            self.localized = False
+        fresh_scan = (self.scan_xyz is not None and self.scan_ns >= self.qualified_after
+                      and self.scan_ns > self.odom_jump_ns and now-self.scan_ns <= SCAN_FRESH_NS)
+        if fresh_scan:
+            self.update_fit()
+        if not self.has_recent_support():
             return None
-        t = msg.transform.translation
-        proposal = rigid(rotation(msg.transform.rotation), [t.x, t.y, t.z])
-        if (now - ns_of(msg.header.stamp) > 450_000_000 or now < self.qualified_after
-                or self.scan_xyz is None or len(self.scan_xyz) < 35
-                or now - self.scan_ns > 450_000_000):
-            self.localized = False
-            return None
-        if self.scan_ns - self.align_ns >= 390_000_000:
-            # Registered scans already share the Point-LIO odom frame. Several
-            # views keep one fast-changing scan from shifting the map fit.
-            window = [xyz for t, xyz in self.recent_scans if 0 <= self.scan_ns-t < 550_000_000 and len(xyz)]
-            fit = self.alignment.solve(np.vstack(window) if window else self.scan_xyz, proposal)
-            fit = self.keep_stationary_fit(fit)
-            d, _ = self.prior.query(self.scan_xyz @ fit[:3, :3].T + fit[:3, 3], k=1)
-            self.score = float(np.median(d)), float(np.mean(d < .22))
-            self.align_ns = self.scan_ns
-        self.localized = self.score[0] < .125 and self.score[1] >= .68
-        if not self.localized:
-            return None
-        world_odom = self.keep_stationary_fit(self.alignment.previous)
+        self.localized = True
+        self.localization_mode = "TRACKING" if fresh_scan and self.scan_supported else "ODOM_ONLY"
+        world_odom = self.world_odom
+        if self.localization_mode == "TRACKING":
+            world_odom = self.world_odom = self.keep_stationary_fit(world_odom)
         self.tf_pub.sendTransform(tf_msg("map", "odom", world_odom, stamp(now)))
-        if self.aligned_pub.get_subscription_count():
+        if self.scan_xyz is not None and self.aligned_pub.get_subscription_count():
             cloud = self.scan_xyz @ world_odom[:3, :3].T + world_odom[:3, 3]
             self.aligned_pub.publish(cloud_msg(cloud, "map", stamp(self.scan_ns)))
         odom_ns, estimate = self.odom
@@ -707,6 +740,52 @@ class Bridge(Node):
         estimate[:3, :3] = planar(delta) @ estimate[:3, :3]
         return estimate
 
+    def update_fit(self):
+        # While the latest scan is occluded, keep the last trusted transform and
+        # reject even completed fits. The worker never mutates the accepted pose.
+        trusted = self.has_recent_support()
+        if self.fit_job is not None:
+            source_ns, job = self.fit_job
+            if not job.done():
+                return
+            self.fit_job = None
+            if self.sim.ns-source_ns <= 700_000_000 and (self.scan_supported or not trusted):
+                fit = job.result()
+                if trusted:
+                    fit = limit_correction(self.world_odom, fit, self.odom[1][:3, 3])
+                fit = self.keep_stationary_fit(fit)
+                good, score, static = self.alignment.support(self.scan_xyz, fit)
+                if good:
+                    self.world_odom = fit
+                    self.support_ns, self.score = self.scan_ns, score
+                    self.scan_supported = True
+                    if not trusted:
+                        self.recent_scans.clear()
+                        self.recent_scans.append((self.scan_ns, static))
+                        self.xy_track = None
+
+        if (self.scan_ns-self.align_ns < 390_000_000 or len(self.scan_xyz) < 35
+                or (trusted and not self.scan_supported)):
+            return
+        old = self.world_odom if self.has_recent_support() else None
+        proposal = None
+        try:
+            msg = self.tf.lookup_transform("map", "gicp_candidate", Time())
+            candidate_ns = ns_of(msg.header.stamp)
+            if self.sim.ns-candidate_ns <= SCAN_FRESH_NS and candidate_ns >= self.qualified_after:
+                t = msg.transform.translation
+                proposal = rigid(rotation(msg.transform.rotation), [t.x, t.y, t.z])
+        except TransformException:
+            pass
+        if old is None and proposal is None:
+            return
+        # Registered scans share the odom frame. Several static views make the
+        # fit less sensitive to geometry that repeats in any one scan.
+        window = [xyz for t, xyz in self.recent_scans if 0 <= self.scan_ns-t < 550_000_000]
+        fit_cloud = np.vstack(window) if window else self.scan_xyz
+        self.align_ns = self.scan_ns
+        self.fit_job = self.scan_ns, self.fit_pool.submit(self.alignment.solve, fit_cloud, proposal, old)
+
     def keep_stationary_fit(self, fit):
         if self.recovery_anchor is None:
             return fit
@@ -715,12 +794,16 @@ class Bridge(Node):
         # without using the teleport coordinates. Yaw still comes from LIO.
         corrected = fit.copy()
         corrected[:3, 3] = self.recovery_anchor - corrected[:3, :3] @ self.odom[1][:3, 3]
-        self.alignment.previous = corrected
         return corrected
 
-    def track(self, xy, cruise=.70):
+    def track(self, xy, cruise=OPEN_CRUISE):
         if self.crossing is None:
             cruise = min(cruise, self.obstacles.cruise_limit(xy))
+        if self.localization_mode == "ODOM_ONLY":
+            # Ease off only if the interruption persists. Preserve low-speed
+            # passage and close-obstacle limits while odometry is usable.
+            scan_age = (self.sim.ns-self.support_ns)*1e-9
+            cruise = min(cruise, float(np.interp(scan_age, [.20, 1.35], [OPEN_CRUISE, .48])))
         v, prediction = self.mpc.command(self.route, xy, cruise=cruise, obstacles=self.obstacles)
         self.command[:2] = v
         if np.linalg.norm(v) > .005:
@@ -1050,7 +1133,9 @@ class Bridge(Node):
                                   int(self.sim.lock_gimbal), self.test_epoch, len(self.obstacles.tracks),
                                   self.sim.actor_stops, *(v for name in NAMES for v in
                                       (self.sim.obstacles.actors[name].xy if name in self.sim.obstacles.actors
-                                       else (math.nan, math.nan)))])
+                                       else (math.nan, math.nan))), self.localization_mode,
+                                  (self.sim.ns-self.support_ns)*1e-9 if self.support_ns else math.nan,
+                                  np.linalg.norm(self.sim.v[:2]), np.linalg.norm(self.command[:2])])
 
     def publish_pose_and_joints(self, now):
         self.truth_pub.publish(pose_msg(self.sim.data.mocap_pos[0], self.sim.rot, now))
@@ -1162,6 +1247,7 @@ def main():
         pass
     finally:
         bridge.stop_lio()
+        bridge.fit_pool.shutdown(wait=True, cancel_futures=True)
         if bridge.recovery_pool is not None:
             bridge.recovery_pool.shutdown(wait=True, cancel_futures=True)
         if bridge.file:

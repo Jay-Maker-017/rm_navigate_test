@@ -22,18 +22,40 @@ def yaw_of(r):
     return np.arctan2(r[1, 0], r[0, 0])
 
 
+def limit_correction(old, fit, odom_xyz):
+    """Bound the pose change at the vehicle, not at the distant odom origin."""
+    old_yaw = yaw_of(old[:3, :3])
+    yaw = yaw_of(fit[:3, :3])-old_yaw
+    yaw = np.arctan2(np.sin(yaw), np.cos(yaw))
+    r = planar(old_yaw+np.clip(yaw, -.055, .055))
+    a = old[:3, :3] @ odom_xyz + old[:3, 3]
+    shift = fit[:3, :3] @ odom_xyz + fit[:3, 3] - a
+    shift *= min(1., .085 / max(1e-9, np.linalg.norm(shift)))
+    return rigid(r, a + shift - r @ odom_xyz)
+
+
 class PriorAlignment:
     def __init__(self, tree):
         self.tree = tree
-        self.previous = None
 
-    def solve(self, cloud, proposal):
+    def support(self, cloud, fit):
+        """Score the unfiltered scan and keep plausible static returns for fitting."""
+        if len(cloud) < 35:
+            return False, (np.inf, 0.), cloud[:0]
+        d, _ = self.tree.query(cloud @ fit[:3, :3].T + fit[:3, 3])
+        close = d < .22
+        score = float(np.median(d)), float(np.mean(close))
+        # A clump of returns close to the vehicle is not enough to constrain the fit.
+        _, counts = np.unique(np.floor(cloud[close, :2] / .60), axis=0, return_counts=True)
+        good = score[0] < .125 and score[1] >= .68 and np.count_nonzero(counts >= 3) >= 5
+        return good, score, cloud[d < .30]
+
+    def solve(self, cloud, proposal, old=None):
         cloud = cloud[::max(1, len(cloud)//260)]
         pivot = np.mean(cloud, axis=0)
         centered = cloud - pivot
         candidates = []
-        old = self.previous
-        seeds = (proposal,) if old is None else (old, proposal)
+        seeds = (proposal,) if old is None else ((old,) if proposal is None else (old, proposal))
         grid = INITIAL if old is None else TRACKING
         for seed in seeds:
             yaw = yaw_of(seed[:3, :3])
@@ -71,5 +93,4 @@ class PriorAlignment:
                 loss += .025 * shift
             if loss < best[0]:
                 best = (loss, m)
-        self.previous = best[1]
-        return self.previous
+        return best[1]

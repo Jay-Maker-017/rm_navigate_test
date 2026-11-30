@@ -1,5 +1,6 @@
 import math
 from pathlib import Path
+import sys
 
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, EmitEvent, ExecuteProcess, OpaqueFunction
@@ -9,6 +10,7 @@ from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 
 
 def setup(context):
@@ -20,8 +22,6 @@ def setup(context):
         raise ValueError("spawn and seed_bias must be comma-separated x,y values")
     # Determine the IMU datum elevation from the map at the approximate spawn pose.
     # Only the configured start and prior are used here; runtime truth never feeds localization.
-    import sys
-    sys.path.insert(0, str(ROOT))
     from rm_nav.common import LIDAR_POS, ROBOT, planar
     from rm_nav.obstacle_robots import DEFAULT_SPAWNS, NAMES
     from rm_nav.scene import prior_for_scene
@@ -98,6 +98,7 @@ def setup(context):
         else:
             gui += ["--paired"]
             viewer += ["--paired"]
+    cmd += ["--ros-args", "-r", "/cloud_registered:=" + val("registered_cloud_input")]
     gui += ["--ros-args", "-p", "use_sim_time:=true"]
     return [
         ExecuteProcess(cmd=cmd, cwd=str(ROOT), name="mujoco_rm27", output="screen",
@@ -138,6 +139,8 @@ def setup(context):
 
 
 def generate_launch_description():
+    from rm_nav.gimbal import GROUND_SPIN_RATE
+
     return LaunchDescription([
         DeclareLaunchArgument("gui", default_value="true"),
         DeclareLaunchArgument("viewer", default_value=LaunchConfiguration("gui")),
@@ -162,11 +165,13 @@ def generate_launch_description():
         DeclareLaunchArgument("yaw", default_value="0.0"),
         DeclareLaunchArgument("seed_bias", default_value="0.30,-0.20"),
         DeclareLaunchArgument("chassis_spin", default_value="4.0", description="Chassis yaw rate in the field frame (rad/s)"),
-        DeclareLaunchArgument("gimbal_spin", default_value=str(-math.pi),
+        DeclareLaunchArgument("gimbal_spin", default_value=str(GROUND_SPIN_RATE),
                               description="Gimbal yaw rate in the field frame (rad/s)"),
         DeclareLaunchArgument("gimbal_bump_at", default_value="inf",
                               description="Apply yaw disturbance at this simulation second or on the first passage"),
         DeclareLaunchArgument("demo", default_value=""),
         DeclareLaunchArgument("csv", default_value=""),
+        DeclareLaunchArgument("registered_cloud_input", default_value="/cloud_registered",
+                              description="Point-LIO registered cloud topic consumed by the bridge"),
         OpaqueFunction(function=setup),
     ])

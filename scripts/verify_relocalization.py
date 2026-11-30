@@ -6,6 +6,7 @@ import math
 import os
 import signal
 import subprocess
+import sys
 import time
 
 import numpy as np
@@ -14,6 +15,8 @@ from geometry_msgs.msg import PoseStamped
 from sensor_msgs.msg import PointCloud2
 
 from verify import ROOT, RUNS
+sys.path.insert(0, str(ROOT))
+from rm_nav.gimbal import GROUND_SPIN_RATE
 
 JUMPS = ((8., 2., 1.3), (4.85, 6.42, -2.4), (-9.5, -6.5, 2.2))
 
@@ -79,7 +82,7 @@ def verify(node):
                             for r in warm)
                 spin = float(np.median([float(r["gimbal_ground_rate"]) for r in cold]))
                 assert all(abs(float(r["chassis_rate"])-4.) < .05 for r in cold), log_path
-                assert abs(spin+math.pi) < .13 and error < .16 and angle < .11, (log_path, error, angle, spin)
+                assert abs(spin-GROUND_SPIN_RATE) < .13 and error < .16 and angle < .11, (log_path, error, angle, spin)
                 row = dict(jump=[x, y, yaw], sim_seconds=float(warm[0]["time"])-float(cold[0]["time"]),
                            max_xy_error_m=error, max_heading_error_deg=math.degrees(angle), gimbal_rad_s=spin)
                 results.append(row)

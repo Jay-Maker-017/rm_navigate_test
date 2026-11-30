@@ -12,7 +12,7 @@ from rm_nav.terrain import Terrain
 
 
 class GimbalTests(unittest.TestCase):
-    def test_ground_rate_remains_opposite_on_a_sloped_rotating_chassis(self):
+    def test_ground_rate_on_a_sloped_rotating_chassis(self):
         dt = .0001
         original = Rotation.from_euler("xyz", [.2, -.3, .9]).as_matrix()
         rotated = Rotation.from_euler("xyz", [.20002, -.30003, .9+4.*dt]).as_matrix()

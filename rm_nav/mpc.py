@@ -5,6 +5,8 @@ from scipy import sparse
 
 from .common import ROBOT
 
+OPEN_CRUISE = .86  # m/s; passage and close-obstacle limits are separate.
+
 
 class Route:
     def __init__(self, points, terrain, *, simplify=True):
@@ -51,7 +53,7 @@ class Route:
 class OmniMPC:
     dt = .1
     steps = 14
-    max_v = .80
+    max_v = .95
     max_a = .85
 
     def __init__(self, terrain):
@@ -74,7 +76,7 @@ class OmniMPC:
         self.last = np.zeros(2)
         self.solver.warm_start(x=np.zeros(self.steps*2), y=np.zeros(self.steps*6))
 
-    def command(self, route, xy, cruise=.70, obstacles=None):
+    def command(self, route, xy, cruise=OPEN_CRUISE, obstacles=None):
         s = route.nearest(xy)
         rem = max(0., route.arc[-1] - s)
         n = self.steps

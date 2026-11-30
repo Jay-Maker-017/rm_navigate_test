@@ -70,13 +70,13 @@ cd ~/rm_navigate_test && ./scripts/run.sh relocalize_demo:=true
 
 在二维窗口确认 `Teleport test` 已选中，从一块远离狗洞梁的蓝色区域按住左键，拖出车头方向，再松开。车从箭头起点和方向继续自转，粉色箭头标记瞬移时的真值，直到 `LOCALIZED` 后黄箭头才重新显示估计。再点一下 `Teleport test` 可切回常规的点击导航。
 
-每次跳转清掉旧轨迹和点云、重启 Point-LIO。底盘暂停平移，保持与云台反向自转；演示把虚拟 IMU 放在底盘旋转中心，用陀螺仪拼起瞬移后新扫的左雷达点云，向全场先验搜索，再将通过复核的匹配交回 Point-LIO 和 small_gicp。定位器不读取拖拽指定的坐标或方向。
+每次跳转清掉旧轨迹和点云、重启 Point-LIO。底盘暂停平移，底盘和云台分别按各自的对地角速度自转。演示把虚拟 IMU 放在底盘旋转中心，用陀螺仪拼起瞬移后新扫的左雷达点云，向全场先验搜索，再将通过复核的匹配交回 Point-LIO 和 small_gicp。定位器不读取拖拽指定的坐标或方向。
 
 演示默认加一组橙色虚拟定位板，MuJoCo、雷达射线和演示先验都使用同一套几何，原场地和代价地图不变。想测试不加标志的原版 RM27，追加 `relocalize_markers:=false`；当两侧近似对称、测不到足够区分特征时，定位会留在 `RELOCALIZING GLOBAL` 继续收集扫描。可以另选一个位置再试。
 
 ## 云台自转与六个狗洞
 
-正常行驶和等待时，底盘对地以 **+4 rad/s** 自转，云台对地反向以 **−π rad/s** 自转。在平地上，大 yaw 关节相对底盘约为 **−7.14 rad/s**。可用 `chassis_spin` 和 `gimbal_spin` 分别覆盖对地角速度，单位均为 rad/s。二维地图的紫线标出限高梁，点击洞另一侧的可通行区域即可交给 Nav2 规划。
+正常行驶和等待时，底盘对地以 **+4 rad/s** 自转，云台对地以 **−π rad/s** 反向自转。在平地上，大 yaw 关节相对底盘约为 **−7.14 rad/s**。可用 `chassis_spin` 和 `gimbal_spin` 分别覆盖对地角速度，单位均为 rad/s。开阔路段的平移巡航参考速度为 **0.86 m/s**；靠近障碍物或通过狗洞时仍按各自的限速行驶。二维地图的紫线标出限高梁，点击洞另一侧的可通行区域即可交给 Nav2 规划。
 
 下面的命令演示北侧远高地隧道，并在过洞途中给云台施加一次仿真扭矩：
 
@@ -97,7 +97,7 @@ cd ~/rm_navigate_test && ./scripts/run.sh spawn:=-2.45,6.92 yaw:=0.15 demo:=2.35
 - **场地**：使用仓库内的 `assets/GROUND_RM27.glb`。它的 Open CASCADE 装配名 `00_RMUC20270001_ASM` 与 `RMUC2027_V1.0.0.stp` 一致，尺寸为 28 × 16 m；文件指纹见 [assets/SOURCES.md](assets/SOURCES.md)。构建时从该网格生成 MuJoCo 场地、8 cm 栅格和约 49 万点的二进制先验 PCD。glTF 的 `(x,y,z)` 转为 `(x,-z,y)`，场地、代价地图和先验点云共用这个坐标。
 - **底盘与云台**：保留全向运动学底盘，车身贴合地形高度和坡向。三维视图使用龟步 SolidWorks 总装的现有 CAD 导出，车架、舵轮、全向轮、云台、折叠臂和雷达随对应关节显示。仿真中的 yaw 和折叠关节有惯量、限幅和反馈；底盘和洞口采用几何联锁，不做整车接触动力学。
 - **雷达**：左右 MID-360 均按 CAD 位姿计算射线，参考 `rm_TMNT_sim`，让回波随云台、机械臂和相机遮挡变化。两侧使用当前关节姿态、场地网格和障碍车网格；固定外参在 `config/robot.json`。左扫描按每批点的关节角变换到固定在底盘的虚拟 IMU 坐标，独立供 Point-LIO 使用；右扫描独立进入避障管线。虚拟 IMU 默认位于自转中心，减少高速自转时的偏心加速度。
-- **定位**：使用从北极熊 [pb2025_sentry_nav](https://github.com/SMBU-PolarBear-Robotics-Team/pb2025_sentry_nav) 固定版本引入的 `point_lio` 和 `small_gicp_relocalization`，区分上游版本与本项目改动的说明见 [third_party/README.md](third_party/README.md)。Point-LIO 输出 `odom → base_link` 所用的里程计及已配准扫描；small_gicp 提供对齐先验 PCD 的候选变换，桥接用近期注册扫描在重力对齐的坐标系内复核平移和偏航候选，再发布 `map → odom`。定位数据过期或对齐质量不足时停驶。仿真真值用于三维显示、几何联锁和评估，导航使用 `/base_pose`。
+- **定位**：使用从北极熊 [pb2025_sentry_nav](https://github.com/SMBU-PolarBear-Robotics-Team/pb2025_sentry_nav) 固定版本引入的 `point_lio` 和 `small_gicp_relocalization`，区分上游版本与本项目改动的说明见 [third_party/README.md](third_party/README.md)。桥接逐帧检查左雷达扫描的静态内点比例和分布，剔除明显偏离地图的点，在后台复核 `map → odom` 候选。短时遮挡时冻结地图纠偏，最多用 **1.5 秒**新鲜连续的 Point-LIO 里程计接续；右雷达仍持续避障。短时遮挡结束时限幅纠偏，遮挡持续时逐步减速，超时或里程计失效时停车。仿真真值用于三维显示、几何联锁和评估，导航使用 `/base_pose`。
 - **规划**：全局使用 ROS 2 Nav2 的 NavFn A*，局部使用 OSQP 求解 1.4 秒滚动预测，约束速度、加速度和足迹净空。平移速度按场地坐标规划，结合底盘实测转速及时更新车体坐标中的指令，使底盘能边自转边沿原路线行驶。局部轨迹不安全时会停车并尝试重规划。
 - **通行性**：沿垂直射线寻找有净空的支撑面，根据相邻格高差、坡度、缺失支撑和底盘膨胀生成代价。一般路面最大坡度 23°、最大格间高差 6 cm、垂直净空 34 cm、规划膨胀半径 40 cm。在左下及右上两段已知波浪路的范围内，格间高差上限为 6.5 cm；侧墙、落差、坡度和足迹净空仍照常检查。两段波浪路把场地主要分区连通。阈值和区域在 `config/robot.json` 中；坡度、高差和足迹配置会在启动时重新分类，修改净空或网格分辨率需重新生成场地资产。栅格是单层 2.5D，六个经官方图纸和网格复核的狗洞显式选择梁下地面；不在清单中的重叠地形仍按原净空规则选一层。狗洞的中心、轴线、引道和梁深在 `config/passages.json`，停靠与展开位置根据梁边和底盘尺寸计算。
 
@@ -163,10 +163,13 @@ python3 -m venv --system-site-packages .venv
 .venv/bin/python scripts/verify_passages.py
 source /opt/ros/humble/setup.bash && source install/setup.bash
 .venv/bin/python scripts/verify_relocalization.py
+.venv/bin/python scripts/verify_localization_continuity.py
 .venv/bin/python scripts/verify_obstacles.py
 ```
 
 验证脚本在隔离的 ROS 域中分别跑上坡、绕行和两段波浪路，要求到点、无足迹越界，并检查实际轨迹的起伏和定位误差。日志与轨迹时间序列在 `artifacts/runs/`，摘要在 [verification.json](artifacts/verification.json)。实测记录：[代价地图和轨迹](artifacts/rm27_terrain_preview.png) · [左下三维](artifacts/rm27_wave_mujoco.png) · [右上二维](artifacts/rm27_wave_northeast_navigation.png) · [右上三维](artifacts/rm27_wave_northeast_mujoco.png)。
+
+定位连续性验收会暂时降低送入地图匹配的左雷达点云质量，同时保留实时 Point-LIO 里程计。脚本检查 0.8 秒内的定位输出和车速，以及遮挡持续 2.2 秒时是否能停车并在点云恢复后继续行驶。
 
 六洞验收在两个方向都检查实际位置穿过梁下、折叠和展开的位置、底盘对齐，以及出洞后的对地转速。横向洞另核对云台在引道自转，竖向洞核对车体到实测侧墙的余量；另有一次梁下扰动测试。三维实测见 [龟步过洞](artifacts/rm27_guibu_passage.png) 和 [出洞后的对地转速](artifacts/rm27_ground_spin.png)。
 
