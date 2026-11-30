@@ -138,3 +138,95 @@ source /opt/ros/humble/setup.bash && source install/setup.bash
 四座约 249 mm 的低梁与现有 CAD 的某些合页顶点间距不到 1 mm，最小处约有 0.4 mm 重叠。六洞验收验证了导航流程和姿态联锁。上实车前需测量折叠后的净空、底盘间隙、允许坡度和台阶高度。仿真假定底盘动力充足，未模拟轮胎打滑、悬架和驱动扭矩，也未验证动态障碍物。
 
 实车需接入雷达、IMU 和底盘，重新标定外参，并用现场点云核对 CAD 先验。接入第二个雷达时，还需同步时间并标定到同一个 IMU 坐标系。
+
+
+# 移植说明（更像人话版）
+
+先记住一句话：**这个工程并不是一个 ROS 导航工程；它更像一个用 Python 写的 MuJoCo 仿真器**。北极熊的仓库在这里的角色，就像“算法插件库”。
+
+## 一、目录：真正需要看的只有 5 个
+
+```
+rm_navigate_test/
+├── rm_nav/          ★ 全部自研代码，16 个文件 2,962 行
+├── config/            5 个参数文件（robot.json / point_lio.yaml / nav2.yaml / passages.json / rm27.rviz）
+├── launch/            1 个文件，唯一的进程编排入口
+├── scripts/           启动、构建、烤地图、验收
+├── assets/            场地 GLB + 由它生成的 4 个中间件
+├── upstream/          北极熊原版整包（.gitignore 掉了，可随时重下）
+├── build/ install/ log/   colcon 产物，可删，重跑 build_ros.sh 就回来
+├── artifacts/runs/    验收产生的 CSV 和 log
+├── tests/             2 个单元测试（gimbal / terrain）
+└── .venv/             Python 虚拟环境
+```
+
+`gitignore` 里排除了 `upstream/ build/ install/ log/ artifacts/runs/` 和四个生成资产。换句话说，**作者认为可交付的只有 `rm_nav`、`config`、`launch`、`scripts` 和两个模型文件**，其余都是可以重新生成或下载的东西。
+
+## 二、`rm_nav/` 的 16 个文件，分五组
+
+| 组 | 文件 | 行数 | 干什么 |
+|---|---|---|---|
+| **仿真** | `sim.py` | 228 | 主仿真环境：运动学积分、贴地形算姿态、关节力矩、逐点时间扫描 |
+| | `terrain.py` | 151 | 2.5D 栅格：缺支撑 / 坡度过大 / 台阶 / 净空，判定哪能走 |
+| | `assets.py` | 97 | GLB → `arena.obj` + `arena.xml` + `terrain.npz` + `prior.pcd` |
+| | `geometry.py` | 77 | 两件事：场地三角网射线求交、车体自遮挡 |
+| | `scene.py` | 66 | MuJoCo 场景拼装（场地 + 龟步 body + 定位板） |
+| | `gimbal.py` | 49 | 大 yaw / 折叠 roll / 小 yaw 的编码器几何与力矩 |
+| | `common.py` | 28 | 路径常量、加载 `robot.json`、刚体变换小工具 |
+| **桥接** | `bridge.py` | **853** | 唯一的 ROS 节点：200 Hz tick、所有 pub/sub、定位融合、目标下发 |
+| **算法** | `passages.py` | 171 | 六个狗洞的几何 + 七相位过洞状态机 + 路径按洞切段 |
+| | `recovery.py` | 135 | 盲重定位：自转拼扫描 → 全场粗搜 → 精配准 |
+| | `mpc.py` | 113 | OSQP 解 1.4 s 滚动优化，约束速度/加速度/足迹净空 |
+| | `prior_alignment.py` | 75 | 在重力对齐系里复核 GICP 候选（小范围搜平移和偏航） |
+| **界面** | `gui.py` | 353 | 二维栅格地图窗口（点击发目标、拖拽瞬移） |
+| | `viewer3d.py` | 306 | MuJoCo 三维窗口（跟车/全场、路径叠加） |
+| | `cloud_view.py` | 238 | 点云对照窗口（先验 / 回波 / 被挡住 / 投影） |
+| | `window_layout.py` | 22 | 三个窗口的排布 |
+
+一眼能看出的规律：**越靠下越“物”，越靠上越“人”**。`sim.py` 只管物理，`bridge.py` 只管接口，`gui.py` 只管画。
+
+## 三、北极熊到底贡献了什么（这是“缝合”的真相）
+
+最容易误解的地方：`launch/rm27.launch.py` **没有 include 北极熊的任何一个 launch 文件**。它自己重写了整套编排，北极熊的 `pb2025_nav_bringup` 那四层 launch 完全没用。
+
+| 状态 | 包 | 说明 |
+|---|---|---|
+| 编译并运行 | `point_lio` | 唯一的里程计来源 |
+| 编译并运行 | `small_gicp_relocalization` | 只输出候选 TF `map → gicp_candidate` |
+| 编译，只用消息 | `livox_ros_driver2` | 仅 `import CustomMsg`；**驱动节点根本没启动** |
+| 源码内嵌 | `koide3/small_gicp` | `build_ros.sh` 用 FetchContent 编进去 |
+| 来自 apt | `nav2_planner` / `nav2_navfn_planner` | 这是 ROS 官方的，**不是**北极熊的 |
+| 没编译没运行 | 其余 11 个 | `fake_vel_transform`、`terrain_analysis(_ext)`、`loam_interface`、`sensor_scan_generation`、`pb_nav2_plugins`、`pb_omni_pid_pursuit_controller`、`pb_teleop_twist_joy`、`pointcloud_to_laserscan`、`pb2025_nav_bringup`、`ign_sim_pointcloud_tool` |
+
+所以真正“缝”进来的只有**两个节点 + 一个消息类型**。北极熊原来的三块核心被 Python 重写了：
+
+- `terrain_analysis`（运行时点云转栅格）→ `terrain.py`（**离线烘焙一次**，启动只读 npz）
+- `fake_vel_transform`（自旋解耦节点）→ `bridge.tick` 里一行 `planar(-drive_yaw)` 矩阵
+- `pb_omni_pid_pursuit_controller` → `mpc.py`
+
+这个替换是有意的：北极熊那套面向真车 + Gazebo，而这工程要的是“单文件可调试、结果可复现”。
+
+## 四、`bridge.py` 到底桥了什么
+
+它一个人干了五类活，所以占了自研代码的 29%：
+
+| 方向 | 接口 |
+|---|---|
+| 仿真 → 算法 | `/livox/lidar`、`/livox/lidar_compensated`、`/livox/imu`、`/clock`、`/joint_states`、三条静态/动态 TF |
+| 算法 → 桥 | `/aft_mapped_to_init`（里程计）、`/cloud_registered`（配准云）→ 转成 `/registered_scan` 喂 GICP |
+| 桥 → 界面 | `/base_pose`、`/sim/ground_truth`、`/navigation_status`、`/global_path`、`/mpc_prediction`、`/localized_scan`、`/sim/lidar_visibility` |
+| 界面 → 桥 | `/clicked_point`、`/goal_pose`、`/initialpose`、`/sim/teleport` |
+| 桥 → 规划/底盘 | Action `compute_path_to_pose`、`/cmd_vel` |
+
+记住一句：**除了 point_lio / GICP / NavFn 这三个“别人写的算法”，所有话题的收发都在 bridge.py 里**。你调试任何链路问题，先 `grep` 这个文件。
+
+## 五、一次 tick 的数据怎么走
+图里那三个频率值得单独记：**主循环 200 Hz**（`DT=0.005`）、**扫描与导航决策 10 Hz**（每 20 个 tick）、**GICP 复核 0.39 s 一次**（约 2.5 Hz）。另外 `/clock` 和 `/cmd_vel` 是 50 Hz，`/joint_states` 和真值是 25 Hz，这些都可以在 `bridge.tick()` 里查到具体条件。
+
+
+## 六、两个容易踩的认知坑
+
+1. **`upstream/` 别去读。** 15 个包里 12 个根本没编译，读了浪费时间。要读就读 `point_lio` 的 `laserMapping.cpp` 和 `small_gicp_relocalization` 那一个节点。
+2. **改完怎么知道没改坏。** 四个验收脚本是分层的：`tests/` 单元测试 → `scripts/verify.py`（上坡/绕行/波浪路）→ `verify_passages.py`（六个狗洞）→ `verify_relocalization.py`（盲重定位）。它们跑在隔离 ROS 域里，只看 `artifacts/runs/*.csv` 的到点误差和足迹越界。
+
+补一句和你之前看的 `TMNT_sim` 的区别：那个是**传感器仿真器**（没云台 pitch、没装甲、没协议），这个 `rm_navigate_test` 是**导航闭环验证器**（有完整 Point-LIO + GICP + Nav2 + MPC，但没有自瞄所需的相机和装甲）。两者都出自同一套 MuJoCo 思路，但目标完全不同——别把它们当成一个东西。
